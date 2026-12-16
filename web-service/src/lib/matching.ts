@@ -168,7 +168,7 @@ export function matchTransaction(
     if (amount > 0) {
         const byAccount = findBestPatternMatch(ctx.flatmates, (f) => f.bankAccountPattern, searchFields);
         if (byAccount) {
-            const matchType = determineMatchType(ctx, byAccount.id, amount, date);
+            const matchType = determineMatchType(ctx, byAccount.id, amount, date, searchFields);
             return {
                 userId: byAccount.id,
                 matchType: matchType.type,
@@ -178,7 +178,7 @@ export function matchTransaction(
 
         const byName = findBestPatternMatch(ctx.flatmates, (f) => f.matchingName, searchFields);
         if (byName) {
-            const matchType = determineMatchType(ctx, byName.id, amount, date);
+            const matchType = determineMatchType(ctx, byName.id, amount, date, searchFields);
             return {
                 userId: byName.id,
                 matchType: matchType.type,
@@ -282,8 +282,16 @@ function determineMatchType(
     ctx: MatchContext,
     userId: string,
     amount: number,
-    date: Date
+    date: Date,
+    searchFields: string
 ): { type: "rent_payment" | "grocery_reimbursement" | "other"; confidence: number } {
+    // Never classify bond refunds/transfers or explicit payouts as weekly rent
+    // (e.g. a $2,500 Tenancy Services bond refund transferred via a flatmate
+    // would otherwise pass the >= 60% weekly rent check and inflate their ledger).
+    if (/\bbond\b/i.test(searchFields)) {
+        return { type: "other", confidence: 0.95 };
+    }
+
     // Resolve the schedule the same way the balance calculations do (shared
     // helper, day-granularity in the flat's timezone) — raw-instant comparison
     // here previously misclassified rent paid on a schedule's first or last

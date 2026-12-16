@@ -7,10 +7,11 @@ import { users } from "@/lib/db/schema";
 
 // Check if a user is whitelisted (exists in our users table)
 async function isWhitelisted(email: string): Promise<boolean> {
-    const adminEmail = process.env.ADMIN_USER;
+    const normalized = email.trim().toLowerCase();
+    const adminEmail = process.env.ADMIN_USER?.trim().toLowerCase();
 
     // Admin is always allowed
-    if (email === adminEmail) {
+    if (adminEmail && normalized === adminEmail) {
         return true;
     }
 
@@ -18,13 +19,14 @@ async function isWhitelisted(email: string): Promise<boolean> {
     const existingUsers = await db
         .select()
         .from(users)
-        .where(eq(users.email, email))
+        .where(eq(users.email, normalized))
         .limit(1);
 
     return existingUsers.length > 0;
 }
 
 export const { handlers, signIn, signOut, auth } = NextAuth({
+    trustHost: true,
     adapter: DrizzleAdapter(db),
     providers: [
         Google({
@@ -54,10 +56,11 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
             // Update emailVerified for existing users who haven't signed in yet
             // This handles pre-created flatmate accounts
             if (account?.provider === "google" && profile?.email_verified) {
+                const normalizedEmail = user.email.trim().toLowerCase();
                 const existingUser = await db
                     .select()
                     .from(users)
-                    .where(eq(users.email, user.email))
+                    .where(eq(users.email, normalizedEmail))
                     .limit(1);
 
                 if (existingUser.length > 0 && existingUser[0].emailVerified === null) {
@@ -76,15 +79,21 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         },
         async session({ session }) {
             if (session.user?.email) {
+                const normalizedEmail = session.user.email.trim().toLowerCase();
                 const dbUsers = await db
                     .select()
                     .from(users)
-                    .where(eq(users.email, session.user.email))
+                    .where(eq(users.email, normalizedEmail))
                     .limit(1);
 
                 if (dbUsers.length > 0) {
                     session.user.id = dbUsers[0].id;
                     session.user.role = dbUsers[0].role;
+                } else {
+                    // User was removed from the flatmate whitelist: clear id/role
+                    // so downstream authorization checks reject the stale JWT.
+                    session.user.id = "";
+                    session.user.role = "user";
                 }
             }
             return session;
@@ -92,8 +101,8 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
     events: {
         async createUser({ user }) {
-            const adminEmail = process.env.ADMIN_USER;
-            if (user.email && user.email === adminEmail) {
+            const adminEmail = process.env.ADMIN_USER?.trim().toLowerCase();
+            if (user.email && adminEmail && user.email.trim().toLowerCase() === adminEmail) {
                 await db
                     .update(users)
                     .set({ role: "admin" })

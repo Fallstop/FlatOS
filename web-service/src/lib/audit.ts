@@ -1,10 +1,11 @@
 import { db } from "./db";
-import { transactions, users } from "./db/schema";
+import { transactions, users, paymentSchedules } from "./db/schema";
 import { eq, gte, and, sql, isNull } from "drizzle-orm";
 import { eachWeekOfInterval } from "date-fns";
 import { toZonedTime, fromZonedTime } from "date-fns-tz";
 import { WEEK_STARTS_ON, TIMEZONE, getWeekStart, getWeekEnd } from "./constants";
 import { resolveStartDate } from "./calculations";
+import { getActiveSchedule } from "./schedule-utils";
 import { getLastSyncTime } from "./sync";
 
 /**
@@ -36,6 +37,12 @@ export interface NonRentIncome {
     total: number;
 }
 
+export interface ExpiredScheduleWarning {
+    userId: string;
+    userName: string | null;
+    lastEndedAt: Date | null;
+}
+
 export interface BalanceAudit {
     windowStart: Date;
     lastSyncTime: Date | null;
@@ -50,13 +57,15 @@ export interface BalanceAudit {
     nonRentIncomeByUser: NonRentIncome[];
     /** Completed weeks with zero account activity of any kind — likely sync gaps */
     weeksWithNoData: Date[];
+    /** Flatmates with no active payment schedule today (payments won't auto-match as rent!) */
+    usersWithoutActiveSchedule: ExpiredScheduleWarning[];
 }
 
 export async function getBalanceAudit(): Promise<BalanceAudit> {
     const windowStart = await resolveStartDate();
     const now = new Date();
 
-    const [lastSyncTime, rows, unmatchedRows] = await Promise.all([
+    const [lastSyncTime, rows, unmatchedRows, allUsers, allSchedules] = await Promise.all([
         getLastSyncTime(),
         // Every transaction in the window (any sign) — used for gap detection
         // and the non-rent income summary
@@ -88,6 +97,8 @@ export async function getBalanceAudit(): Promise<BalanceAudit> {
                 )
             )
             .orderBy(sql`${transactions.date} DESC`),
+        db.select({ id: users.id, name: users.name, email: users.email }).from(users),
+        db.select().from(paymentSchedules),
     ]);
 
     // Non-rent incoming per flatmate (reimbursements / "other") — real money
@@ -127,6 +138,29 @@ export async function getBalanceAudit(): Promise<BalanceAudit> {
         }
     }
 
+    // Detect flatmates with no active payment schedule today
+    const schedulesByUser = new Map<string, typeof allSchedules>();
+    for (const s of allSchedules) {
+        const list = schedulesByUser.get(s.userId);
+        if (list) list.push(s);
+        else schedulesByUser.set(s.userId, [s]);
+    }
+    const usersWithoutActiveSchedule: ExpiredScheduleWarning[] = [];
+    for (const u of allUsers) {
+        const list = schedulesByUser.get(u.id) ?? [];
+        if (!getActiveSchedule(list, now)) {
+            const endedDates = list
+                .map((s) => s.endDate)
+                .filter((d): d is Date => d !== null)
+                .sort((a, b) => b.getTime() - a.getTime());
+            usersWithoutActiveSchedule.push({
+                userId: u.id,
+                userName: u.name || u.email,
+                lastEndedAt: endedDates[0] ?? null,
+            });
+        }
+    }
+
     return {
         windowStart,
         lastSyncTime,
@@ -138,5 +172,6 @@ export async function getBalanceAudit(): Promise<BalanceAudit> {
         },
         nonRentIncomeByUser: [...nonRentMap.values()].sort((a, b) => b.total - a.total),
         weeksWithNoData,
+        usersWithoutActiveSchedule,
     };
 }

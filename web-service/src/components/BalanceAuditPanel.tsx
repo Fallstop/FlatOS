@@ -29,7 +29,8 @@ export function BalanceAuditPanel({ audit }: { audit: BalanceAudit }) {
     const issues =
         (audit.syncStale ? 1 : 0) +
         (audit.unmatchedIncoming.count > 0 ? 1 : 0) +
-        audit.weeksWithNoData.length;
+        audit.weeksWithNoData.length +
+        audit.usersWithoutActiveSchedule.length;
     const allClear = issues === 0;
 
     return (
@@ -167,6 +168,35 @@ export function BalanceAuditPanel({ audit }: { audit: BalanceAudit }) {
                             <p className="text-xs text-slate-500 mt-1">
                                 Wrongly classified? Open the payment on the transactions page and mark it as
                                 rent.
+                            </p>
+                        </div>
+                    </div>
+                )}
+
+                {/* Expired / missing payment schedules */}
+                {audit.usersWithoutActiveSchedule.length > 0 && (
+                    <div className="p-4 flex items-start gap-3">
+                        <ShieldAlert className="w-4 h-4 text-amber-400 mt-0.5 shrink-0" />
+                        <div>
+                            <p className="text-amber-300">
+                                {audit.usersWithoutActiveSchedule.length === 1
+                                    ? `${audit.usersWithoutActiveSchedule[0].userName ?? "A flatmate"} has`
+                                    : `${audit.usersWithoutActiveSchedule.length} flatmates have`}{" "}
+                                <strong>no active payment schedule</strong>{" "}
+                                ({audit.usersWithoutActiveSchedule
+                                    .map((u) =>
+                                        u.lastEndedAt
+                                            ? `${u.userName ?? "Unknown"} ended ${formatInTimeZone(u.lastEndedAt, TIMEZONE, "d MMM yyyy")}`
+                                            : `${u.userName ?? "Unknown"}`
+                                    )
+                                    .join(", ")}).
+                            </p>
+                            <p className="text-slate-400 mt-1">
+                                Weeks without an active schedule bill $0 and auto-classify incoming rent as &quot;other&quot;.{" "}
+                                <Link href="/schedule" className="text-emerald-400 hover:underline">
+                                    Update schedules
+                                </Link>{" "}
+                                and rematch transactions.
                             </p>
                         </div>
                     </div>

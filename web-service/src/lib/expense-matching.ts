@@ -398,6 +398,7 @@ export async function seedDefaultExpenseData(): Promise<void> {
         "Flick",
         "Meridian",
         "Powershop",
+        "Pulse Energy",
     ];
 
     for (let i = 0; i < powerCompanies.length; i++) {
@@ -406,6 +407,7 @@ export async function seedDefaultExpenseData(): Promise<void> {
             name: `${powerCompanies[i]} Power`,
             priority: 100 - i,
             merchantPattern: powerCompanies[i],
+            descriptionPattern: powerCompanies[i],
             matchMode: "any",
             isRegex: false,
             isActive: true,
@@ -414,10 +416,12 @@ export async function seedDefaultExpenseData(): Promise<void> {
 
     // Create default rules for Groceries (NZ supermarkets)
     const supermarkets = [
+        "Woolworths",
         "Countdown",
         "New World",
         "Pak'nSave",
         "PAK'N SAVE",
+        "PAK N SAVE",
         "Four Square",
     ];
 
@@ -427,6 +431,7 @@ export async function seedDefaultExpenseData(): Promise<void> {
             name: `${supermarkets[i]} Groceries`,
             priority: 90 - i,
             merchantPattern: supermarkets[i],
+            descriptionPattern: supermarkets[i],
             matchMode: "any",
             isRegex: false,
             isActive: true,

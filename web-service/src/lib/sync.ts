@@ -2,6 +2,8 @@ import { akahu, getUserToken, getAccountId } from "./akahu";
 import { db } from "./db";
 import { transactions, systemState } from "./db/schema";
 import { eq, inArray } from "drizzle-orm";
+import { formatInTimeZone } from "date-fns-tz";
+import { TIMEZONE } from "./constants";
 import { loadMatchContext, matchEither, reconcileSplitRentPayments } from "./matching";
 import { processTransactionForExpenses, loadActiveExpenseRules } from "./expense-matching";
 import type { Transaction as AkahuTransaction, EnrichedTransaction } from "akahu";
@@ -46,32 +48,76 @@ function mapAkahuTransaction(tx: AkahuTransaction) {
     };
 }
 
+type AkahuTransactionWithMigration = AkahuTransaction & {
+    _migrated?: string;
+};
+
 type ExistingTxMatch = Pick<
     typeof transactions.$inferSelect,
-    "id" | "akahuId" | "manualMatch" | "matchedUserId" | "matchType" | "matchConfidence"
+    | "id"
+    | "akahuId"
+    | "manualMatch"
+    | "matchedUserId"
+    | "matchedLandlordId"
+    | "matchType"
+    | "matchConfidence"
+    | "cardSuffix"
+    | "otherAccount"
 >;
 
 /** Chunked lookup of existing rows by akahuId (SQLite caps bound parameters per query). */
 async function getExistingByAkahuId(akahuIds: string[]) {
     const existing = new Map<string, ExistingTxMatch>();
+    const uniqueIds = [...new Set(akahuIds.filter(Boolean))];
     const CHUNK = 500;
-    for (let i = 0; i < akahuIds.length; i += CHUNK) {
+    for (let i = 0; i < uniqueIds.length; i += CHUNK) {
         const rows = await db
             .select({
                 id: transactions.id,
                 akahuId: transactions.akahuId,
                 manualMatch: transactions.manualMatch,
                 matchedUserId: transactions.matchedUserId,
+                matchedLandlordId: transactions.matchedLandlordId,
                 matchType: transactions.matchType,
                 matchConfidence: transactions.matchConfidence,
+                cardSuffix: transactions.cardSuffix,
+                otherAccount: transactions.otherAccount,
             })
             .from(transactions)
-            .where(inArray(transactions.akahuId, akahuIds.slice(i, i + CHUNK)));
+            .where(inArray(transactions.akahuId, uniqueIds.slice(i, i + CHUNK)));
         for (const row of rows) {
             existing.set(row.akahuId, row);
         }
     }
     return existing;
+}
+
+/**
+ * When a user migrates an Akahu bank connection from Classic to the Official
+ * Open Banking API, Akahu issues a new account `_id` and records the old ID on
+ * `_migrated`. If the configured AKAHU_ACCOUNT_ID returns 404, try resolving
+ * its migrated replacement so sync doesn't silently break until env is updated.
+ */
+async function resolveMigratedAccountId(
+    userToken: string,
+    configuredAccountId: string
+): Promise<string | null> {
+    try {
+        const accounts = await akahu.accounts.list(userToken);
+        const migrated = accounts.find(
+            (acc) => (acc as { _migrated?: string })._migrated === configuredAccountId
+        );
+        if (migrated) {
+            console.warn(
+                `[Sync] AKAHU_ACCOUNT_ID ${configuredAccountId} was migrated to ${migrated._id}. ` +
+                    `Update AKAHU_ACCOUNT_ID=${migrated._id} in your environment.`
+            );
+            return migrated._id;
+        }
+    } catch (lookupError) {
+        console.error("[Sync] Failed to check migrated accounts:", lookupError);
+    }
+    return null;
 }
 
 // Serialize syncs: the 90-minute cron and user-initiated syncs can otherwise
@@ -134,50 +180,88 @@ async function doSyncTransactions(fullHistory: boolean): Promise<SyncResult> {
             query.start = (overlapStart < thirtyDaysAgo ? overlapStart : thirtyDaysAgo).toISOString();
         }
 
-        // Paginate through all transactions
+        // Paginate through all transactions (with automatic fallback if the
+        // configured account was migrated from Classic to Official Open Banking)
+        let activeAccountId = accountId;
         let cursor: string | null = null;
-        const allTransactions: AkahuTransaction[] = [];
+        const allTransactions: AkahuTransactionWithMigration[] = [];
 
         do {
             if (cursor) {
                 query.cursor = cursor;
             }
 
-            const page = await akahu.accounts.listTransactions(userToken, accountId, query);
-            allTransactions.push(...page.items);
+            let page;
+            try {
+                page = await akahu.accounts.listTransactions(userToken, activeAccountId, query);
+            } catch (err) {
+                if (activeAccountId === accountId && allTransactions.length === 0) {
+                    const replacement = await resolveMigratedAccountId(userToken, accountId);
+                    if (replacement) {
+                        activeAccountId = replacement;
+                        page = await akahu.accounts.listTransactions(userToken, activeAccountId, query);
+                    } else {
+                        throw err;
+                    }
+                } else {
+                    throw err;
+                }
+            }
+            allTransactions.push(...(page.items as AkahuTransactionWithMigration[]));
             cursor = page.cursor.next;
         } while (cursor !== null);
 
         console.log("[Sync] Total transactions fetched:", allTransactions.length);
 
-        // Look up which of these already exist in one pass, and load the
-        // matching context once, instead of querying per transaction.
+        // Look up existing rows by both current `_id` and `_migrated` (Akahu
+        // replaces transaction IDs when migrating from Classic to Official API,
+        // so matching `_migrated` migrates rows in-place instead of duplicating).
+        const lookupIds: string[] = [];
+        for (const tx of allTransactions) {
+            lookupIds.push(tx._id);
+            if (tx._migrated) {
+                lookupIds.push(tx._migrated);
+            }
+        }
+
         const [existingByAkahuId, matchCtx, expenseRules] = await Promise.all([
-            getExistingByAkahuId(allTransactions.map((tx) => tx._id)),
+            getExistingByAkahuId(lookupIds),
             loadMatchContext(),
             loadActiveExpenseRules(),
         ]);
 
-        // Process transactions - upsert to handle updates
+        // Process transactions - upsert to handle updates & official-API migrations
         for (const tx of allTransactions) {
             try {
                 const mapped = mapAkahuTransaction(tx);
-                const existing = existingByAkahuId.get(tx._id);
+                const existing =
+                    existingByAkahuId.get(tx._id) ??
+                    (tx._migrated ? existingByAkahuId.get(tx._migrated) : undefined);
 
                 if (existing) {
+                    // Official Open Banking payloads sometimes omit card_suffix
+                    // or other_account that Classic populated — preserve existing
+                    // non-null metadata rather than wiping it out.
+                    const merged = {
+                        ...mapped,
+                        cardSuffix: mapped.cardSuffix ?? existing.cardSuffix,
+                        otherAccount: mapped.otherAccount ?? existing.otherAccount,
+                    };
+
                     // Update existing transaction (preserve matching info if manually set)
-                    // Don't overwrite manual matches
+                    // Update by primary key `id` so migrated rows cleanly swap `akahuId`.
                     if (existing.manualMatch) {
                         await db
                             .update(transactions)
                             .set({
-                                ...mapped,
+                                ...merged,
                                 matchedUserId: existing.matchedUserId,
+                                matchedLandlordId: existing.matchedLandlordId,
                                 matchType: existing.matchType,
                                 matchConfidence: existing.matchConfidence,
                                 manualMatch: existing.manualMatch,
                             })
-                            .where(eq(transactions.akahuId, tx._id));
+                            .where(eq(transactions.id, existing.id));
                     } else {
                         // Akahu enriches transactions after settlement (references,
                         // merchant, other_account often only appear then), so
@@ -185,23 +269,23 @@ async function doSyncTransactions(fullHistory: boolean): Promise<SyncResult> {
                         // payment that synced while pending stays unmatched forever.
                         const { userMatch, landlordMatch } = matchEither(
                             matchCtx,
-                            mapped.amount,
-                            mapped.description,
-                            mapped.rawData,
-                            mapped.date,
-                            mapped.cardSuffix
+                            merged.amount,
+                            merged.description,
+                            merged.rawData,
+                            merged.date,
+                            merged.cardSuffix
                         );
                         await db
                             .update(transactions)
                             .set({
-                                ...mapped,
+                                ...merged,
                                 matchedUserId: userMatch?.userId ?? null,
                                 matchedLandlordId: landlordMatch?.landlordId ?? null,
                                 matchType: userMatch?.matchType ?? landlordMatch?.matchType ?? null,
                                 matchConfidence:
                                     userMatch?.confidence ?? landlordMatch?.confidence ?? null,
                             })
-                            .where(eq(transactions.akahuId, tx._id));
+                            .where(eq(transactions.id, existing.id));
                         // Re-run expense categorization too (safe: preserves manual
                         // matches, removes stale non-manual ones)
                         await processTransactionForExpenses(existing.id, expenseRules);
@@ -292,9 +376,12 @@ export async function triggerManualRefresh(): Promise<{ success: boolean; messag
     const { canRefresh, nextRefreshAt } = await canTriggerManualRefresh();
 
     if (!canRefresh) {
+        const formatted = nextRefreshAt
+            ? formatInTimeZone(nextRefreshAt, TIMEZONE, "h:mm a zzz")
+            : "soon";
         return {
             success: false,
-            message: `Rate limited. Next refresh available at ${nextRefreshAt?.toLocaleTimeString()}`,
+            message: `Rate limited. Next refresh available at ${formatted}`,
         };
     }
 

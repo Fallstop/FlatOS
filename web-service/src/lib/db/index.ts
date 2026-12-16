@@ -14,6 +14,8 @@ if (!existsSync(dir)) {
 
 const sqlite = new Database(dbPath);
 sqlite.pragma("journal_mode = WAL"); // Better performance for concurrent reads
+sqlite.pragma("busy_timeout = 5000"); // Wait up to 5s on write contention instead of SQLITE_BUSY
+sqlite.pragma("foreign_keys = ON"); // Enforce declared foreign key constraints & cascades
 
 export const db = drizzle(sqlite, { schema });
 export { schema };

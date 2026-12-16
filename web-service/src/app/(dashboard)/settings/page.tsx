@@ -1,6 +1,6 @@
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { users, systemState, landlords } from "@/lib/db/schema";
+import { users, landlords } from "@/lib/db/schema";
 import { eq } from "drizzle-orm";
 import { User, Mail, Calendar, Shield, Settings2, Building2, Printer } from "lucide-react";
 import { redirect } from "next/navigation";
@@ -8,7 +8,6 @@ import { formatInTimeZone } from "date-fns-tz";
 import { TIMEZONE } from "@/lib/constants";
 import Image from "next/image";
 import { SettingsForm } from "./SettingsForm";
-import { AnalysisStartDateForm } from "./AnalysisStartDateForm";
 import { LandlordForm } from "./LandlordForm";
 import { PrinterSection } from "./PrinterSection";
 import { BackfillButton } from "./BackfillButton";
@@ -33,17 +32,9 @@ export default async function SettingsPage() {
     const user = dbUser[0];
     const isAdmin = user.role === "admin";
 
-    // Get analysis start date and landlords if admin
-    let analysisStartDate: string | null = null;
+    // Get landlords if admin
     let allLandlords: typeof landlords.$inferSelect[] = [];
     if (isAdmin) {
-        const setting = await db
-            .select()
-            .from(systemState)
-            .where(eq(systemState.key, "analysis_start_date"))
-            .limit(1);
-        analysisStartDate = setting[0]?.value ?? null;
-
         allLandlords = await db.select().from(landlords);
     }
 
@@ -170,7 +161,6 @@ export default async function SettingsPage() {
                                 System-wide configuration
                             </p>
                         </div>
-                        <AnalysisStartDateForm initialValue={analysisStartDate} />
                         <BackfillButton />
                     </div>
 

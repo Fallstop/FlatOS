@@ -1,6 +1,6 @@
 import { db } from "./db";
-import { transactions, paymentSchedules, users, systemState, landlords } from "./db/schema";
-import { eq, and, gte, lte, sql, isNotNull } from "drizzle-orm";
+import { transactions, paymentSchedules, users, landlords } from "./db/schema";
+import { eq, and, gte, lte, sql, isNotNull, asc } from "drizzle-orm";
 import {
     eachWeekOfInterval,
     endOfWeek,
@@ -14,22 +14,22 @@ import { getActiveSchedule, getWeeklyAmount, dayKeyInTz } from "./schedule-utils
 import { getWeekPaymentStatus, type WeekPaymentStatus } from "./utils";
 
 /**
- * Get the configured analysis start date from system settings.
- * Returns null if not configured.
+ * Derive the balance-tracking start date from the earliest payment schedule,
+ * snapped to the start of its containing flat week (Saturday 00:00 in the flat timezone).
+ * Returns null if no payment schedules have been configured yet.
  */
-export async function getAnalysisStartDate(): Promise<Date | null> {
-    const setting = await db
-        .select()
-        .from(systemState)
-        .where(eq(systemState.key, "analysis_start_date"))
+export async function getTrackingStartDate(): Promise<Date | null> {
+    const earliest = await db
+        .select({ startDate: paymentSchedules.startDate })
+        .from(paymentSchedules)
+        .orderBy(asc(paymentSchedules.startDate))
         .limit(1);
 
-    if (setting.length === 0 || !setting[0].value) {
+    if (earliest.length === 0) {
         return null;
     }
 
-    const date = new Date(setting[0].value);
-    return isNaN(date.getTime()) ? null : date;
+    return getWeekStart(earliest[0].startDate);
 }
 
 export interface WeeklyObligation {
@@ -342,16 +342,17 @@ function calculateFlatmateBalance(
 }
 
 export async function resolveStartDate(startDate?: Date): Promise<Date> {
-    const configuredStartDate = await getAnalysisStartDate();
-    // Use provided start date, or configured analysis start date, or default to 6 months ago
-    const resolved =
-        startDate ?? configuredStartDate ?? new Date(Date.now() - 180 * 24 * 60 * 60 * 1000);
     // Snap to the start of the containing flat week (Saturday 00:00 NZ).
     // Week generation charges the full week containing the start date, so the
     // transaction fetch must cover the same window — otherwise payments made
     // between the week's start and the raw start instant silently vanish
     // while the rent for them is still billed.
-    return getWeekStart(resolved);
+    if (startDate) {
+        return getWeekStart(startDate);
+    }
+
+    const trackingStart = await getTrackingStartDate();
+    return trackingStart ?? getWeekStart(new Date(Date.now() - 180 * 24 * 60 * 60 * 1000));
 }
 
 /**

@@ -4,7 +4,7 @@ import { signOut as nextAuthSignOut, auth } from "@/lib/auth";
 import { syncTransactions, triggerManualRefresh } from "@/lib/sync";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { users, transactions, paymentSchedules, systemState, landlords } from "@/lib/db/schema";
+import { users, transactions, paymentSchedules, landlords } from "@/lib/db/schema";
 import { isSaturday, isFriday, previousSaturday, nextFriday, nextSaturday, previousFriday } from "date-fns";
 import { toZonedTime, fromZonedTime } from "date-fns-tz";
 import { TIMEZONE } from "@/lib/constants";
@@ -495,6 +495,7 @@ export async function addScheduleAction(formData: FormData) {
         });
 
         revalidatePath("/schedule");
+        revalidatePath("/transactions");
         revalidatePath("/balances");
         revalidatePath("/weekly");
         revalidatePath("/users");
@@ -556,6 +557,7 @@ export async function updateScheduleAction(formData: FormData) {
             .where(eq(paymentSchedules.id, id));
 
         revalidatePath("/schedule");
+        revalidatePath("/transactions");
         revalidatePath("/balances");
         revalidatePath("/weekly");
         revalidatePath("/users");
@@ -581,6 +583,7 @@ export async function deleteScheduleAction(id: string) {
         await db.delete(paymentSchedules).where(eq(paymentSchedules.id, id));
 
         revalidatePath("/schedule");
+        revalidatePath("/transactions");
         revalidatePath("/balances");
         revalidatePath("/weekly");
         revalidatePath("/users");
@@ -641,6 +644,10 @@ export async function copyScheduleToUserAction(scheduleId: string, targetUserId:
         });
 
         revalidatePath("/schedule");
+        revalidatePath("/transactions");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/users");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -764,89 +771,13 @@ export async function importSchedulesAction(schedulesJson: string) {
     }
 
     revalidatePath("/schedule");
+    revalidatePath("/transactions");
     revalidatePath("/balances");
     revalidatePath("/weekly");
     revalidatePath("/users");
     revalidatePath("/");
 
     return { success: true, imported: rows.length };
-}
-
-// ============================================
-// System Settings Actions
-// ============================================
-
-export async function getAnalysisStartDateAction(): Promise<string | null> {
-    const session = await auth();
-    if (!session?.user?.id) {
-        return null;
-    }
-
-    const setting = await db
-        .select()
-        .from(systemState)
-        .where(eq(systemState.key, "analysis_start_date"))
-        .limit(1);
-
-    return setting[0]?.value ?? null;
-}
-
-export async function setAnalysisStartDateAction(formData: FormData) {
-    const session = await auth();
-    if (!session?.user || session.user.role !== "admin") {
-        return { error: "Unauthorized - admin access required" };
-    }
-
-    const dateStr = formData.get("analysisStartDate")?.toString();
-
-    if (!dateStr) {
-        // Clear the setting
-        await db
-            .delete(systemState)
-            .where(eq(systemState.key, "analysis_start_date"));
-
-        revalidatePath("/settings");
-        revalidatePath("/balances");
-        revalidatePath("/weekly");
-        revalidatePath("/");
-        return { success: true, cleared: true };
-    }
-
-    // Interpret the chosen calendar date in the flat's timezone — stored as
-    // UTC midnight it would be NZ noon, dropping Saturday-morning payments
-    // from the very first analysed week.
-    const date = parseSubmittedDate(dateStr);
-    if (isNaN(date.getTime())) {
-        return { error: "Invalid date format" };
-    }
-    if (date > new Date()) {
-        return { error: "Analysis start date cannot be in the future" };
-    }
-
-    // Upsert the setting
-    const existing = await db
-        .select()
-        .from(systemState)
-        .where(eq(systemState.key, "analysis_start_date"))
-        .limit(1);
-
-    if (existing.length > 0) {
-        await db
-            .update(systemState)
-            .set({ value: date.toISOString(), updatedAt: new Date() })
-            .where(eq(systemState.key, "analysis_start_date"));
-    } else {
-        await db.insert(systemState).values({
-            key: "analysis_start_date",
-            value: date.toISOString(),
-        });
-    }
-
-    revalidatePath("/settings");
-    revalidatePath("/balances");
-    revalidatePath("/weekly");
-    revalidatePath("/");
-    return { success: true };
 }
 
 // ============================================

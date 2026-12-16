@@ -29,7 +29,7 @@ export function BackfillButton() {
     };
 
     return (
-        <div className="p-5 border-t border-slate-700/50">
+        <div className="p-5">
             <label className="flex items-center gap-2 text-sm font-medium text-slate-300 mb-1">
                 <History className="w-4 h-4" />
                 Transaction Backfill

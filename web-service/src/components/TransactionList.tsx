@@ -30,7 +30,7 @@ interface TransactionListProps {
     transactions: TransactionWithExtra[];
     flatmates: Pick<User, "id" | "name" | "email">[];
     landlords?: Pick<Landlord, "id" | "name">[];
-    analysisStartDate?: Date | null;
+    trackingStartDate?: Date | null;
 }
 
 const ROW_HEIGHT = 72;
@@ -38,7 +38,7 @@ const ROW_HEIGHT = 72;
 type ListItem =
     | { type: "transaction"; tx: TransactionWithExtra; index: number }
     | { type: "week-header"; weekStart: Date }
-    | { type: "analysis-boundary"; date: Date };
+    | { type: "tracking-boundary"; date: Date };
 
 function crossesWeekBoundary(newerDate: Date, olderDate: Date): Date | null {
     const newerWeek = getWeekStart(newerDate);
@@ -106,7 +106,7 @@ function TransactionCategoryBadge({ tx }: { tx: TransactionWithExtra }) {
     return null;
 }
 
-export function TransactionList({ transactions, flatmates, landlords = [], analysisStartDate }: TransactionListProps) {
+export function TransactionList({ transactions, flatmates, landlords = [], trackingStartDate }: TransactionListProps) {
     const router = useRouter();
     const parentRef = useRef<HTMLDivElement>(null);
     const isDesktop = useIsDesktop();
@@ -189,20 +189,20 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
         });
     }, [transactions, searchQuery, dateFrom, dateTo, selectedFlatmate, selectedLandlord, amountMin, amountMax, amountType]);
 
-    // Build list items with week headers and analysis boundary inserted
+    // Build list items with week headers and tracking boundary inserted
     const listItems = useMemo((): ListItem[] => {
         const items: ListItem[] = [];
-        let analysisLineInserted = false;
+        let trackingLineInserted = false;
         
         for (let i = 0; i < filteredTransactions.length; i++) {
             const tx = filteredTransactions[i];
             const prevTx = i > 0 ? filteredTransactions[i - 1] : null;
             
-            // Check for analysis start date boundary (transactions are sorted desc)
-            if (analysisStartDate && !analysisLineInserted) {
-                if (prevTx && prevTx.date >= analysisStartDate && tx.date < analysisStartDate) {
-                    items.push({ type: "analysis-boundary", date: analysisStartDate });
-                    analysisLineInserted = true;
+            // Check for tracking start boundary (earliest schedule week, transactions sorted desc)
+            if (trackingStartDate && !trackingLineInserted) {
+                if (prevTx && prevTx.date >= trackingStartDate && tx.date < trackingStartDate) {
+                    items.push({ type: "tracking-boundary", date: trackingStartDate });
+                    trackingLineInserted = true;
                 }
             }
             
@@ -215,7 +215,7 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
         }
         
         return items;
-    }, [filteredTransactions, analysisStartDate]);
+    }, [filteredTransactions, trackingStartDate]);
 
     // Virtual list (only used on desktop)
     const virtualizer = useVirtualizer({
@@ -224,7 +224,7 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
         estimateSize: (index) => {
             const item = listItems[index];
             if (!item) return ROW_HEIGHT;
-            return item.type === "week-header" || item.type === "analysis-boundary" ? 40 : ROW_HEIGHT;
+            return item.type === "week-header" || item.type === "tracking-boundary" ? 40 : ROW_HEIGHT;
         },
         overscan: 10,
         enabled: isDesktop,
@@ -508,10 +508,10 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
                             {virtualizer.getVirtualItems().map((virtualRow) => {
                                 const item = listItems[virtualRow.index];
                                 
-                                if (item.type === "analysis-boundary") {
+                                if (item.type === "tracking-boundary") {
                                     return (
                                         <div
-                                            key="analysis-boundary"
+                                            key="tracking-boundary"
                                             style={{
                                                 position: "absolute",
                                                 top: 0,
@@ -524,7 +524,7 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
                                         >
                                             <div className="flex-1 h-0.5 bg-emerald-500" />
                                             <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap bg-emerald-500/20 px-2 py-0.5 rounded">
-                                                Analysis Start — {formatInTimeZone(item.date, TIMEZONE, "d MMM yyyy")}
+                                                Tracking Start — {formatInTimeZone(item.date, TIMEZONE, "d MMM yyyy")}
                                             </span>
                                             <div className="flex-1 h-0.5 bg-emerald-500" />
                                         </div>
@@ -637,15 +637,15 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
                         /* Mobile: Full render with page scrolling - card style layout */
                         <div className="divide-y divide-slate-700/30 ">
                             {listItems.map((item) => {
-                                if (item.type === "analysis-boundary") {
+                                if (item.type === "tracking-boundary") {
                                     return (
                                         <div
-                                            key="analysis-boundary"
+                                            key="tracking-boundary"
                                             className="flex items-center gap-3 px-4 py-2"
                                         >
                                             <div className="flex-1 h-0.5 bg-emerald-500" />
                                             <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap bg-emerald-500/20 px-2 py-0.5 rounded">
-                                                Analysis Start — {formatInTimeZone(item.date, TIMEZONE, "d MMM yyyy")}
+                                                Tracking Start — {formatInTimeZone(item.date, TIMEZONE, "d MMM yyyy")}
                                             </span>
                                             <div className="flex-1 h-0.5 bg-emerald-500" />
                                         </div>

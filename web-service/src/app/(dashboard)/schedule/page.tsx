@@ -1,7 +1,7 @@
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { users, paymentSchedules, systemState } from "@/lib/db/schema";
-import { asc, eq } from "drizzle-orm";
+import { users, paymentSchedules } from "@/lib/db/schema";
+import { asc } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { Calendar } from "lucide-react";
@@ -33,16 +33,6 @@ export default async function SchedulePage() {
         .select()
         .from(paymentSchedules)
         .orderBy(asc(paymentSchedules.startDate));
-
-    // Get analysis start date
-    const analysisStartSetting = await db
-        .select()
-        .from(systemState)
-        .where(eq(systemState.key, "analysis_start_date"))
-        .limit(1);
-    const analysisStartDate = analysisStartSetting[0]?.value 
-        ? new Date(analysisStartSetting[0].value) 
-        : null;
 
     // Group schedules by user
     const schedulesByUser = new Map<string, typeof schedules>();
@@ -115,7 +105,6 @@ export default async function SchedulePage() {
                     flatmates={flatmates}
                     schedulesByUser={Object.fromEntries(schedulesByUser)}
                     isAdmin={isAdmin}
-                    analysisStartDate={analysisStartDate}
                 />
             )}
         </div>

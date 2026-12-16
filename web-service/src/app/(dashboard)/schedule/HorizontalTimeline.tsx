@@ -19,7 +19,6 @@ interface HorizontalTimelineProps {
     flatmates: Flatmate[];
     schedulesByUser: Record<string, PaymentSchedule[]>;
     isAdmin: boolean;
-    analysisStartDate?: Date | null;
 }
 
 const DAY_WIDTH = 4; // pixels per day
@@ -134,7 +133,7 @@ function DroppableRow({
     );
 }
 
-export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analysisStartDate }: HorizontalTimelineProps) {
+export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin }: HorizontalTimelineProps) {
     const scrollRef = useRef<HTMLDivElement>(null);
     const [editingSchedule, setEditingSchedule] = useState<PaymentSchedule | null>(null);
     const [viewingSchedule, setViewingSchedule] = useState<PaymentSchedule | null>(null);
@@ -206,9 +205,6 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
 
     const todayOffset = differenceInDays(today, startDate);
     const todayPosition = todayOffset * DAY_WIDTH;
-
-    const analysisOffset = analysisStartDate ? differenceInDays(analysisStartDate, startDate) : null;
-    const analysisPosition = analysisOffset !== null ? analysisOffset * DAY_WIDTH : null;
 
     // Scroll to today on mount only — re-running when past months are
     // prepended would yank the viewport back to today mid-scroll
@@ -472,14 +468,6 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
                                         className="absolute top-0 bottom-0 w-0.5 bg-emerald-500 z-10"
                                         style={{ left: todayPosition }}
                                     />
-                                    
-                                    {/* Analysis start date line in header */}
-                                    {analysisPosition !== null && (
-                                        <div
-                                            className="absolute top-0 bottom-0 w-0.5 bg-amber-500 z-10"
-                                            style={{ left: analysisPosition }}
-                                        />
-                                    )}
                                 </div>
 
                                 {/* Flatmate rows */}
@@ -497,14 +485,6 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
                                                 className="absolute top-0 bottom-0 w-0.5 bg-emerald-500/50 z-10 pointer-events-none"
                                                 style={{ left: todayPosition }}
                                             />
-                                            
-                                            {/* Analysis start date line */}
-                                            {analysisPosition !== null && (
-                                                <div
-                                                    className="absolute top-0 bottom-0 w-0.5 bg-amber-500/50 z-10 pointer-events-none"
-                                                    style={{ left: analysisPosition }}
-                                                />
-                                            )}
 
                                             <DroppableRow userId={flatmate.id} isOver={isDropTarget} disabled={!isAdmin}>
                                                 {/* Continue buttons first (in background) */}
@@ -576,12 +556,6 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
                             <div className="w-4 h-0.5 bg-emerald-500" />
                             <span>Today</span>
                         </div>
-                        {analysisStartDate && (
-                            <div className="flex items-center gap-1.5">
-                                <div className="w-4 h-0.5 bg-amber-500" />
-                                <span>Analysis Start</span>
-                            </div>
-                        )}
                         {isAdmin && (
                             <>
                                 <div className="flex items-center gap-1.5">

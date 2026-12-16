@@ -96,8 +96,7 @@ docker run -d \
 
 1. Sign in with the admin email configured in `ADMIN_USER`
 2. Go to **Flatmates** → Add flatmates (name, email, bank account number)
-3. Go to **Payment Schedule** → Configure weekly payment amounts per flatmate
-4. Set the **Analysis Start Date** in Settings
+3. Go to **Payment Schedule** → Configure weekly payment amounts per flatmate (balance tracking automatically starts from the earliest schedule)
 
 ### For Flatmates
 

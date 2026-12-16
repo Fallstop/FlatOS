@@ -1,10 +1,11 @@
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { transactions, users, systemState, landlords, expenseTransactions, expenseCategories } from "@/lib/db/schema";
+import { transactions, users, landlords, expenseTransactions, expenseCategories } from "@/lib/db/schema";
 import { desc, eq } from "drizzle-orm";
 import { SyncButton } from "@/components/SyncButton";
 import { TransactionList } from "@/components/TransactionList";
 import { getLastSyncTime, canTriggerManualRefresh } from "@/lib/sync";
+import { getTrackingStartDate } from "@/lib/calculations";
 import { formatDistanceToNow } from "date-fns";
 
 export default async function TransactionsPage() {
@@ -75,15 +76,8 @@ export default async function TransactionsPage() {
         expenseCategory: expenseCategoryMap.get(tx.id) ?? null,
     }));
 
-    // Get analysis start date
-    const analysisStartSetting = await db
-        .select()
-        .from(systemState)
-        .where(eq(systemState.key, "analysis_start_date"))
-        .limit(1);
-    const analysisStartDate = analysisStartSetting[0]?.value 
-        ? new Date(analysisStartSetting[0].value) 
-        : null;
+    // Derive tracking start from earliest payment schedule
+    const trackingStartDate = await getTrackingStartDate();
 
     return (
         <div className="max-w-full w-7xl  mx-auto lg:flex lg:flex-col lg:flex-1 lg:min-h-0">
@@ -108,7 +102,7 @@ export default async function TransactionsPage() {
                 transactions={txsWithExpenses}
                 flatmates={flatmates}
                 landlords={allLandlords}
-                analysisStartDate={analysisStartDate}
+                trackingStartDate={trackingStartDate}
             />
         </div>
     );

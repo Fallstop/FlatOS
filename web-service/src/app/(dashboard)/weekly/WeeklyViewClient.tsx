@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { formatInTimeZone } from "date-fns-tz";
 import { ChevronRight, X, Dot, Clock, Printer } from "lucide-react";
 import { TIMEZONE } from "@/lib/constants";
@@ -10,11 +11,16 @@ import { WeekStatusIcon, weekStatusLabel, weekPaidAmountColor } from "@/componen
 import { TransactionTable, type TransactionRowData } from "@/components/TransactionRow";
 import { ReceiptPreview } from "@/components/ReceiptPreview";
 import { triggerPrintWeekAction } from "@/lib/actions";
-import { formatWeekViewReceipt } from "@/lib/receipt-formatter";
+import { formatWeekViewReceipt, type AllTimeBalanceEntry } from "@/lib/receipt-formatter";
+
+const subscribe = () => () => {};
+const getSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 interface WeeklyViewClientProps {
     rows: WeeklyViewRow[];
     flatmateNames: Array<{ userId: string; userName: string | null }>;
+    allTimeBalances?: AllTimeBalanceEntry[];
 }
 
 /**
@@ -145,11 +151,14 @@ function AllFlatmatesWeekRow({
 
 function ReceiptDialog({
     row,
+    allTimeBalances,
     onClose,
 }: {
     row: WeeklyViewRow;
+    allTimeBalances?: AllTimeBalanceEntry[];
     onClose: () => void;
 }) {
+    const mounted = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
     const [isPrinting, setIsPrinting] = useState(false);
     const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -164,7 +173,7 @@ function ReceiptDialog({
         row.weekStart,
         row.weekEnd,
         flatmates,
-        undefined,
+        allTimeBalances,
         row.isInProgress
     );
 
@@ -190,17 +199,19 @@ function ReceiptDialog({
         }
     };
 
-    return (
+    if (!mounted) return null;
+
+    return createPortal(
         <div
             className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
             onClick={onClose}
         >
             <div
-                className="glass w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl"
+                className="glass w-full max-w-sm rounded-2xl overflow-hidden shadow-2xl max-h-[90vh] flex flex-col"
                 onClick={(e) => e.stopPropagation()}
             >
                 {/* Header */}
-                <div className="p-4 border-b border-slate-700/50 flex items-center justify-between">
+                <div className="p-4 border-b border-slate-700/50 flex items-center justify-between shrink-0">
                     <h3 className="font-semibold flex items-center gap-2">
                         <Printer className="w-4 h-4 text-slate-400" />
                         Receipt Preview
@@ -215,44 +226,49 @@ function ReceiptDialog({
                 </div>
 
                 {/* Receipt */}
-                <div className="p-5">
+                <div className="p-5 overflow-y-auto">
                     <ReceiptPreview text={receiptText} />
                 </div>
 
                 {/* Actions */}
-                <div className="p-4 border-t border-slate-700/50 flex items-center gap-3">
-                    <button
-                        onClick={handlePrint}
-                        disabled={isPrinting}
-                        className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-500 text-white rounded-lg transition-colors text-sm font-medium"
-                    >
-                        <Printer className={`w-4 h-4 ${isPrinting ? "animate-pulse" : ""}`} />
-                        {isPrinting ? "Printing..." : "Print"}
-                    </button>
-                    <button
-                        onClick={onClose}
-                        className="px-4 py-2 bg-slate-700/50 hover:bg-slate-600/50 text-slate-300 rounded-lg transition-colors text-sm"
-                    >
-                        Cancel
-                    </button>
+                <div className="p-4 border-t border-slate-700/50 space-y-2 shrink-0">
                     {message && (
-                        <span className={`text-sm ${message.type === "success" ? "text-emerald-400" : "text-red-400"}`}>
+                        <p className={`text-sm ${message.type === "success" ? "text-emerald-400" : "text-red-400"}`}>
                             {message.text}
-                        </span>
+                        </p>
                     )}
+                    <div className="flex items-center gap-3">
+                        <button
+                            onClick={handlePrint}
+                            disabled={isPrinting}
+                            className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-500 text-white rounded-lg transition-colors text-sm font-medium"
+                        >
+                            <Printer className={`w-4 h-4 ${isPrinting ? "animate-pulse" : ""}`} />
+                            {isPrinting ? "Printing..." : "Print"}
+                        </button>
+                        <button
+                            onClick={onClose}
+                            className="px-4 py-2 bg-slate-700/50 hover:bg-slate-600/50 text-slate-300 rounded-lg transition-colors text-sm"
+                        >
+                            Cancel
+                        </button>
+                    </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 }
 
 function AllFlatmatesWeekModal({
     row,
     flatmateNames,
+    allTimeBalances,
     onClose,
 }: {
     row: WeeklyViewRow;
     flatmateNames: WeeklyViewClientProps["flatmateNames"];
+    allTimeBalances?: AllTimeBalanceEntry[];
     onClose: () => void;
 }) {
     const [showReceipt, setShowReceipt] = useState(false);
@@ -327,9 +343,13 @@ function AllFlatmatesWeekModal({
                     </button>
                 </div>
 
-                {/* Receipt dialog */}
+                {/* Receipt dialog (portaled to document.body) */}
                 {showReceipt && (
-                    <ReceiptDialog row={row} onClose={() => setShowReceipt(false)} />
+                    <ReceiptDialog
+                        row={row}
+                        allTimeBalances={allTimeBalances}
+                        onClose={() => setShowReceipt(false)}
+                    />
                 )}
 
                 {/* Scrollable content */}
@@ -394,12 +414,14 @@ function AllFlatmatesWeekModal({
                                 </>
                             )}
                         </p>
-                        <TransactionTable
-                            transactions={row.allAccountTransactions as TransactionRowData[]}
-                            showMatch={true}
-                            compact={true}
-                            emptyMessage="No transactions this week"
-                        />
+                        <div className="overflow-x-auto">
+                            <TransactionTable
+                                transactions={row.allAccountTransactions as TransactionRowData[]}
+                                showMatch={true}
+                                compact={true}
+                                emptyMessage="No transactions this week"
+                            />
+                        </div>
                     </div>
                 </div>
             </div>
@@ -407,7 +429,7 @@ function AllFlatmatesWeekModal({
     );
 }
 
-export function WeeklyViewClient({ rows, flatmateNames }: WeeklyViewClientProps) {
+export function WeeklyViewClient({ rows, flatmateNames, allTimeBalances }: WeeklyViewClientProps) {
     const [selectedRow, setSelectedRow] = useState<WeeklyViewRow | null>(null);
 
     return (
@@ -443,6 +465,7 @@ export function WeeklyViewClient({ rows, flatmateNames }: WeeklyViewClientProps)
                 <AllFlatmatesWeekModal
                     row={selectedRow}
                     flatmateNames={flatmateNames}
+                    allTimeBalances={allTimeBalances}
                     onClose={() => setSelectedRow(null)}
                 />
             )}

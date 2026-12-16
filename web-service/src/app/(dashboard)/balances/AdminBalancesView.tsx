@@ -58,9 +58,10 @@ function WeeklyHistory({ balance }: { balance: FlatmateBalance }) {
 }
 
 export function AdminBalancesView({ flatmates, currentUserId }: AdminBalancesViewProps) {
-    const [selectedUserId, setSelectedUserId] = useState<string | null>(
-        flatmates.length > 0 ? flatmates[0].userId : null
-    );
+    const defaultUserId =
+        (currentUserId && flatmates.some((f) => f.userId === currentUserId) ? currentUserId : null) ??
+        (flatmates.length > 0 ? flatmates[0].userId : null);
+    const [selectedUserId, setSelectedUserId] = useState<string | null>(defaultUserId);
 
     const selectedFlatmate = flatmates.find((f) => f.userId === selectedUserId);
 
@@ -96,9 +97,10 @@ export function AdminBalancesView({ flatmates, currentUserId }: AdminBalancesVie
                         <div className="relative">
                             <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
                             <select
+                                aria-label="Select flatmate"
                                 value={selectedUserId ?? ""}
                                 onChange={(e) => setSelectedUserId(e.target.value || null)}
-                                className="pl-9 pr-4 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm appearance-none cursor-pointer hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:border-teal-500 min-w-50"
+                                className="pl-9 pr-9 py-2 bg-slate-800 border border-slate-700 rounded-lg text-sm appearance-none cursor-pointer hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-teal-500/50 focus:border-teal-500 min-w-50"
                             >
                                 {sortedForSelector.map((f) => (
                                     <option key={f.userId} value={f.userId}>
@@ -117,7 +119,7 @@ export function AdminBalancesView({ flatmates, currentUserId }: AdminBalancesVie
 
                     {/* Chart */}
                     {selectedFlatmate ? (
-                        <PaymentHistoryChart balance={selectedFlatmate} />
+                        <PaymentHistoryChart key={selectedFlatmate.userId} balance={selectedFlatmate} />
                     ) : (
                         <div className="glass rounded-xl p-8 text-center text-slate-400">
                             Select a flatmate to view their payment history
@@ -126,7 +128,7 @@ export function AdminBalancesView({ flatmates, currentUserId }: AdminBalancesVie
 
                     {/* Weekly History */}
                     {selectedFlatmate && (
-                        <WeeklyHistory balance={selectedFlatmate} />
+                        <WeeklyHistory key={selectedFlatmate.userId} balance={selectedFlatmate} />
                     )}
                 </div>
             )}

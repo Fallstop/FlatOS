@@ -3,6 +3,7 @@ import { Tag } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { ExpenseCategory } from "@/lib/db/schema";
 import { expenseIconMap, getColorClasses } from "@/lib/expense-ui";
+import { formatMoney } from "@/lib/utils";
 
 function CategoryIcon({ iconName, className }: { iconName: string; className: string }) {
     const Icon: LucideIcon = expenseIconMap[iconName] || Tag;
@@ -36,18 +37,18 @@ export function ExpenseCategoryCard({
             </div>
 
             {/* Monthly rate as primary metric if available */}
-            <p className="text-xl font-bold">{subtitle || `$${totalAmount.toFixed(2)}`}</p>
+            <p className="text-xl font-bold">{subtitle || `$${formatMoney(totalAmount)}`}</p>
 
             {/* Period total as secondary if subtitle exists */}
             {subtitle && (
-                <p className="text-sm text-slate-400">${totalAmount.toFixed(2)} this period</p>
+                <p className="text-sm text-slate-400">${formatMoney(totalAmount)} this period</p>
             )}
         </>
     );
 
     const className = `
         block w-full text-left glass rounded-2xl p-4 card-hover transition-all duration-200
-        ${isSelected ? `ring-2 ring-offset-2 ring-offset-slate-900 ${colors.border.replace("border-", "ring-")}` : ""}
+        ${isSelected ? `ring-2 ring-offset-2 ring-offset-slate-900 ${colors.ring}` : ""}
     `;
 
     if (href) {
@@ -59,15 +60,4 @@ export function ExpenseCategoryCard({
     }
 
     return <div className={className}>{content}</div>;
-}
-
-export function AddCategoryCard() {
-    return (
-        <div className="w-full h-full min-h-[140px] glass rounded-2xl p-5 border-2 border-dashed border-slate-700 flex flex-col items-center justify-center gap-2 text-slate-400">
-            <div className="p-3 rounded-xl bg-slate-700/50">
-                <Tag className="w-5 h-5" />
-            </div>
-            <span className="font-medium text-sm text-center">Use &quot;Add Category&quot; button in Rules Manager below</span>
-        </div>
-    );
 }

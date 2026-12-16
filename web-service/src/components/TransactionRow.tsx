@@ -3,7 +3,7 @@
 import { formatInTimeZone } from "date-fns-tz";
 import { CreditCard } from "lucide-react";
 import Image from "next/image";
-import { formatMoney } from "@/lib/utils";
+import { formatMoney, isRentPayment } from "@/lib/utils";
 
 import { TIMEZONE } from "@/lib/constants";
 
@@ -33,10 +33,6 @@ interface TransactionRowProps {
     compact?: boolean;
 }
 
-function isRentPaymentType(matchType: string | null | undefined): boolean {
-    return matchType === "rent_payment";
-}
-
 export function TransactionRow({ 
     transaction: tx, 
     onClick, 
@@ -44,6 +40,7 @@ export function TransactionRow({
     showMatch = false,
     compact = false 
 }: TransactionRowProps) {
+    const isZero = Math.round(tx.amount * 100) === 0;
     return (
         <tr 
             className={onClick ? "cursor-pointer" : undefined}
@@ -96,7 +93,7 @@ export function TransactionRow({
             {showMatch && (
                 <td>
                     {tx.matchedUserId ? (
-                        <span className={`badge ${isRentPaymentType(tx.matchType) ? "badge-success" : "badge-neutral"}`}>
+                        <span className={`badge ${isRentPayment(tx.matchType) ? "badge-success" : "badge-neutral"}`}>
                             {tx.matchedUserName || "Matched"}
                         </span>
                     ) : tx.matchedLandlordId ? (
@@ -108,8 +105,8 @@ export function TransactionRow({
                     )}
                 </td>
             )}
-            <td className={`text-right font-mono font-medium ${tx.amount > 0 ? "amount-positive" : "amount-negative"}`}>
-                {tx.amount > 0 ? "+" : "-"}${formatMoney(tx.amount)}
+            <td className={`text-right font-mono font-medium ${isZero ? "text-slate-400" : tx.amount > 0 ? "amount-positive" : "amount-negative"}`}>
+                {isZero ? "" : tx.amount > 0 ? "+" : "-"}${formatMoney(tx.amount)}
             </td>
         </tr>
     );
@@ -134,7 +131,7 @@ export function TransactionTable({
     emptyMessage = "No transactions",
     emptySubMessage,
 }: TransactionTableProps) {
-    const colSpan = 3 + (showCategory ? 1 : 0) + (showMatch ? 1 : 0);
+    const colSpan = 4 + (showCategory ? 1 : 0) + (showMatch ? 1 : 0);
     
     return (
         <table className="data-table">

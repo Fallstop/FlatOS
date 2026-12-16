@@ -27,22 +27,31 @@
   background: theme('colors.slate.500');
 }
 
-/* Smooth transitions */
-* {
-  @apply transition-colors duration-150;
+@layer base {
+  /* Smooth color transitions (layered so transition-transform/all utilities win) */
+  * {
+    @apply transition-colors duration-150;
+  }
+
+  /* Focus ring styles */
+  *:focus-visible {
+    @apply outline-none ring-2 ring-emerald-500 ring-offset-2 ring-offset-slate-900;
+  }
+
+  /* Enforce cursors (layered so disabled:cursor-not-allowed wins) */
+  button:not(:disabled),
+  a,
+  [role="button"] {
+    @apply cursor-pointer;
+  }
 }
 
-/* Focus ring styles */
-/* Focus ring styles */
-*:focus-visible {
-  @apply outline-none ring-2 ring-emerald-500 ring-offset-2 ring-offset-slate-900;
-}
-
-/* Enforce cursors */
-button,
-a,
-[role="button"] {
-  @apply cursor-pointer;
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 /* Glass card effect */

@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { expenseMatchingRules, expenseTransactions, expenseCategories, transactions } from "./db/schema";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, and, lt } from "drizzle-orm";
 import type { Transaction, ExpenseMatchingRule } from "./db/schema";
 
 interface ParsedRawData {
@@ -14,28 +14,6 @@ interface ParsedRawData {
     code?: string;
     reference?: string;
     other_account?: string;
-}
-
-/**
- * Build a combined search string from transaction description and all meta fields
- */
-function buildSearchableText(tx: Transaction): string {
-    let parsed: ParsedRawData = {};
-    try {
-        parsed = JSON.parse(tx.rawData) as ParsedRawData;
-    } catch {
-        // Fall back to just description
-    }
-
-    const meta = parsed.meta ?? {};
-    const searchFields = [
-        tx.description,
-        meta.particulars ?? parsed.particulars,
-        meta.code ?? parsed.code,
-        meta.reference ?? parsed.reference,
-    ].filter(Boolean);
-
-    return searchFields.join(" ");
 }
 
 export interface ExpenseMatchResult {
@@ -67,49 +45,87 @@ function matchesPattern(pattern: string | null, value: string | null, isRegex: b
 }
 
 /**
- * Test if a rule matches a transaction
+ * Validate a regex pattern for syntax and reject obvious catastrophic
+ * backtracking constructs (nested quantifiers like (a+)+).
  */
-function ruleMatchesTransaction(rule: ExpenseMatchingRule, tx: Transaction): boolean {
-    const criteria: boolean[] = [];
-
-    // Test each configured pattern
-    if (rule.merchantPattern) {
-        criteria.push(matchesPattern(rule.merchantPattern, tx.merchant, rule.isRegex ?? false));
+export function validateRegexPattern(pattern: string): string | null {
+    if (pattern.length > 200) {
+        return "Regex pattern must be 200 characters or fewer";
     }
-
-    if (rule.descriptionPattern) {
-        const searchableText = buildSearchableText(tx);
-        criteria.push(matchesPattern(rule.descriptionPattern, searchableText, rule.isRegex ?? false));
+    if (/(\([^)]*[+*?]\)[+*?])|(\([^)]*\|[^)]*\)[+*?]{1,2}\s*[+*?])/.test(pattern)) {
+        return "Regex pattern contains potentially unsafe nested quantifiers";
     }
-
-    if (rule.accountPattern) {
-        criteria.push(matchesPattern(rule.accountPattern, tx.otherAccount, rule.isRegex ?? false));
-    }
-
-    if (rule.akahuCategory) {
-        // Akahu category is exact match (case-insensitive)
-        criteria.push(tx.category?.toLowerCase() === rule.akahuCategory.toLowerCase());
-    }
-
-    // If no criteria were configured, rule doesn't match
-    if (criteria.length === 0) return false;
-
-    // Apply match mode
-    if (rule.matchMode === "all") {
-        return criteria.every(Boolean);
-    } else {
-        // "any" mode (default)
-        return criteria.some(Boolean);
+    try {
+        new RegExp(pattern, "i");
+        return null;
+    } catch {
+        return "Invalid regular expression syntax";
     }
 }
 
-/** Fetch active rules ordered by priority (highest first). */
+/**
+ * Evaluate a rule against a transaction in a single pass, returning matched/total
+ * criteria counts or null if the rule does not match.
+ */
+function evaluateRule(
+    rule: ExpenseMatchingRule,
+    tx: Transaction,
+    parsed: ParsedRawData,
+    searchableText: string
+): { matched: number; total: number } | null {
+    const isRegex = rule.isRegex ?? false;
+    let matched = 0;
+    let total = 0;
+
+    if (rule.merchantPattern) {
+        total++;
+        if (matchesPattern(rule.merchantPattern, tx.merchant, isRegex)) {
+            matched++;
+        }
+    }
+
+    if (rule.descriptionPattern) {
+        total++;
+        if (matchesPattern(rule.descriptionPattern, searchableText, isRegex)) {
+            matched++;
+        }
+    }
+
+    if (rule.accountPattern) {
+        total++;
+        const acct = tx.otherAccount ?? parsed.meta?.other_account ?? parsed.other_account ?? null;
+        if (matchesPattern(rule.accountPattern, acct, isRegex)) {
+            matched++;
+        }
+    }
+
+    if (rule.akahuCategory) {
+        total++;
+        if (tx.category?.toLowerCase() === rule.akahuCategory.toLowerCase()) {
+            matched++;
+        }
+    }
+
+    if (total === 0) return null;
+
+    const ok = rule.matchMode === "all" ? matched === total : matched > 0;
+    return ok ? { matched, total } : null;
+}
+
+/** Fetch active rules belonging to active categories, ordered by priority (highest first). */
 export async function loadActiveExpenseRules(): Promise<ExpenseMatchingRule[]> {
-    return await db
-        .select()
+    const rows = await db
+        .select({ rule: expenseMatchingRules })
         .from(expenseMatchingRules)
-        .where(eq(expenseMatchingRules.isActive, true))
+        .innerJoin(expenseCategories, eq(expenseMatchingRules.categoryId, expenseCategories.id))
+        .where(
+            and(
+                eq(expenseMatchingRules.isActive, true),
+                eq(expenseCategories.isActive, true)
+            )
+        )
         .orderBy(desc(expenseMatchingRules.priority));
+    return rows.map((r) => r.rule);
 }
 
 /**
@@ -122,41 +138,27 @@ export function matchExpenseTransaction(tx: Transaction, rules: ExpenseMatchingR
         return null;
     }
 
-    // Test each rule in priority order
+    let parsed: ParsedRawData = {};
+    try {
+        parsed = JSON.parse(tx.rawData) as ParsedRawData;
+    } catch {
+        // Fall back to description only
+    }
+    const meta = parsed.meta ?? {};
+    const searchableText = [
+        tx.description,
+        meta.particulars ?? parsed.particulars,
+        meta.code ?? parsed.code,
+        meta.reference ?? parsed.reference,
+    ]
+        .filter(Boolean)
+        .join(" ");
+
+    // Test each rule in priority order (single pass per rule)
     for (const rule of rules) {
-        if (ruleMatchesTransaction(rule, tx)) {
-            // Calculate confidence based on how many criteria matched
-            let matchedCriteria = 0;
-            let totalCriteria = 0;
-
-            if (rule.merchantPattern) {
-                totalCriteria++;
-                if (matchesPattern(rule.merchantPattern, tx.merchant, rule.isRegex ?? false)) {
-                    matchedCriteria++;
-                }
-            }
-            if (rule.descriptionPattern) {
-                totalCriteria++;
-                const searchableText = buildSearchableText(tx);
-                if (matchesPattern(rule.descriptionPattern, searchableText, rule.isRegex ?? false)) {
-                    matchedCriteria++;
-                }
-            }
-            if (rule.accountPattern) {
-                totalCriteria++;
-                if (matchesPattern(rule.accountPattern, tx.otherAccount, rule.isRegex ?? false)) {
-                    matchedCriteria++;
-                }
-            }
-            if (rule.akahuCategory) {
-                totalCriteria++;
-                if (tx.category?.toLowerCase() === rule.akahuCategory.toLowerCase()) {
-                    matchedCriteria++;
-                }
-            }
-
-            const confidence = totalCriteria > 0 ? matchedCriteria / totalCriteria : 0.5;
-
+        const result = evaluateRule(rule, tx, parsed, searchableText);
+        if (result) {
+            const confidence = result.total > 0 ? result.matched / result.total : 0.5;
             return {
                 categoryId: rule.categoryId,
                 ruleId: rule.id,
@@ -233,64 +235,76 @@ export async function processTransactionForExpenses(
 }
 
 /**
- * Re-match all non-manual expense transactions
+ * Re-match all non-manual expense transactions inside a single SQLite transaction
  */
 export async function rematchAllExpenseTransactions(): Promise<{ matched: number; total: number }> {
-    // Load everything once, then reconcile in memory
-    const [txList, rules, existingMatches] = await Promise.all([
-        db.select().from(transactions),
+    const [outgoingTxs, rules, existingMatches] = await Promise.all([
+        db.select().from(transactions).where(lt(transactions.amount, 0)),
         loadActiveExpenseRules(),
         db.select().from(expenseTransactions),
     ]);
 
-    const outgoingTxs = txList.filter(tx => tx.amount < 0);
     const existingByTxId = new Map(existingMatches.map((m) => [m.transactionId, m]));
+    const outgoingIds = new Set(outgoingTxs.map((tx) => tx.id));
 
     let matched = 0;
 
-    for (const tx of outgoingTxs) {
-        const existing = existingByTxId.get(tx.id);
-
-        // If manually matched, don't overwrite
-        if (existing?.manualMatch) {
-            continue;
+    db.transaction((dbTx) => {
+        // Clean up any stale non-manual expense links on non-negative transactions
+        for (const existing of existingMatches) {
+            if (!existing.manualMatch && !outgoingIds.has(existing.transactionId)) {
+                dbTx.delete(expenseTransactions)
+                    .where(eq(expenseTransactions.transactionId, existing.transactionId))
+                    .run();
+            }
         }
 
-        const match = matchExpenseTransaction(tx, rules);
+        for (const tx of outgoingTxs) {
+            const existing = existingByTxId.get(tx.id);
 
-        if (match) {
-            if (existing) {
-                if (
-                    existing.categoryId !== match.categoryId ||
-                    existing.matchedRuleId !== match.ruleId ||
-                    existing.matchConfidence !== match.confidence
-                ) {
-                    await db
-                        .update(expenseTransactions)
-                        .set({
+            // If manually matched, don't overwrite
+            if (existing?.manualMatch) {
+                continue;
+            }
+
+            const match = matchExpenseTransaction(tx, rules);
+
+            if (match) {
+                if (existing) {
+                    if (
+                        existing.categoryId !== match.categoryId ||
+                        existing.matchedRuleId !== match.ruleId ||
+                        existing.matchConfidence !== match.confidence
+                    ) {
+                        dbTx.update(expenseTransactions)
+                            .set({
+                                categoryId: match.categoryId,
+                                matchedRuleId: match.ruleId,
+                                matchConfidence: match.confidence,
+                            })
+                            .where(eq(expenseTransactions.transactionId, tx.id))
+                            .run();
+                    }
+                } else {
+                    dbTx.insert(expenseTransactions)
+                        .values({
+                            transactionId: tx.id,
                             categoryId: match.categoryId,
                             matchedRuleId: match.ruleId,
                             matchConfidence: match.confidence,
+                            manualMatch: false,
                         })
-                        .where(eq(expenseTransactions.transactionId, tx.id));
+                        .run();
                 }
-            } else {
-                await db.insert(expenseTransactions).values({
-                    transactionId: tx.id,
-                    categoryId: match.categoryId,
-                    matchedRuleId: match.ruleId,
-                    matchConfidence: match.confidence,
-                    manualMatch: false,
-                });
+                matched++;
+            } else if (existing) {
+                // No match and not manual - remove the old match
+                dbTx.delete(expenseTransactions)
+                    .where(eq(expenseTransactions.transactionId, tx.id))
+                    .run();
             }
-            matched++;
-        } else if (existing) {
-            // No match and not manual - remove the old match
-            await db
-                .delete(expenseTransactions)
-                .where(eq(expenseTransactions.transactionId, tx.id));
         }
-    }
+    });
 
     return { matched, total: outgoingTxs.length };
 }
@@ -319,11 +333,11 @@ export async function manuallyMatchExpense(
         .limit(1);
     if (!txRow || txRow.amount >= 0) return false;
 
-    // Verify category exists
+    // Verify active category exists
     const [category] = await db
         .select()
         .from(expenseCategories)
-        .where(eq(expenseCategories.id, categoryId))
+        .where(and(eq(expenseCategories.id, categoryId), eq(expenseCategories.isActive, true)))
         .limit(1);
 
     if (!category) return false;

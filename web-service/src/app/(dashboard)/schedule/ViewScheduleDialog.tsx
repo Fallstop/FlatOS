@@ -2,7 +2,8 @@
 
 import { X, Calendar, DollarSign, User, FileText } from "lucide-react";
 import { PaymentSchedule } from "@/lib/db/schema";
-import { format } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
+import { TIMEZONE } from "@/lib/constants";
 import { formatMoney } from "@/lib/utils";
 
 interface ViewScheduleDialogProps {
@@ -25,6 +26,7 @@ export function ViewScheduleDialog({ schedule, flatmates, onClose }: ViewSchedul
                     <h2 className="text-xl font-bold">Schedule Details</h2>
                     <button
                         onClick={onClose}
+                        aria-label="Close"
                         className="p-2 rounded-lg hover:bg-slate-700 transition-colors"
                     >
                         <X className="w-5 h-5" />
@@ -59,7 +61,7 @@ export function ViewScheduleDialog({ schedule, flatmates, onClose }: ViewSchedul
                             </div>
                             <div>
                                 <p className="text-xs text-slate-400">Start Date</p>
-                                <p className="font-medium text-sm">{format(schedule.startDate, "d MMM yyyy")}</p>
+                                <p className="font-medium text-sm">{formatInTimeZone(schedule.startDate, TIMEZONE, "d MMM yyyy")}</p>
                             </div>
                         </div>
 
@@ -70,7 +72,7 @@ export function ViewScheduleDialog({ schedule, flatmates, onClose }: ViewSchedul
                             <div>
                                 <p className="text-xs text-slate-400">End Date</p>
                                 <p className="font-medium text-sm">
-                                    {schedule.endDate ? format(schedule.endDate, "d MMM yyyy") : "Ongoing"}
+                                    {schedule.endDate ? formatInTimeZone(schedule.endDate, TIMEZONE, "d MMM yyyy") : "Ongoing"}
                                 </p>
                             </div>
                         </div>

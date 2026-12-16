@@ -9,8 +9,9 @@ import { eq } from "drizzle-orm";
 import { isAuthorizedCronRequest } from "@/lib/cron-auth";
 
 const LAST_WEEKLY_PRINT_KEY = "last_weekly_print_week";
+let printInFlight = false;
 
-export async function GET(request: Request) {
+async function handleWeeklyPrint(request: Request) {
     const expectedToken = process.env.CRON_SECRET;
 
     if (!expectedToken) {
@@ -21,6 +22,11 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    if (printInFlight) {
+        return NextResponse.json({ error: "Print already in progress", printed: false }, { status: 409 });
+    }
+
+    printInFlight = true;
     try {
         // Deduplicate across restarts: the scheduler's in-memory guard is lost
         // on redeploy, which used to reprint the receipt after a Friday-night
@@ -62,6 +68,7 @@ export async function GET(request: Request) {
                 Authorization: `Bearer ${expectedToken}`,
             },
             body: JSON.stringify({ text }),
+            signal: AbortSignal.timeout(10_000),
         });
 
         if (!response.ok) {
@@ -98,5 +105,9 @@ export async function GET(request: Request) {
     } catch (error) {
         console.error("Weekly print failed:", error);
         return NextResponse.json({ error: "Print failed" }, { status: 500 });
+    } finally {
+        printInFlight = false;
     }
 }
+
+export { handleWeeklyPrint as GET, handleWeeklyPrint as POST };

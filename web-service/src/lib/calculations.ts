@@ -198,10 +198,12 @@ function calculateFlatmateBalance(
     // Week starts on Saturday, ends on Friday (rent paid on Friday).
     // Iterating in the app timezone (not server-local time) ensures the
     // newest NZ week exists as soon as it starts, even on a UTC server.
-    const zonedWeeks = eachWeekOfInterval(
-        { start: toZonedTime(startDate, TIMEZONE), end: toZonedTime(endDate, TIMEZONE) },
-        { weekStartsOn: WEEK_STARTS_ON }
-    );
+    const zonedStart = toZonedTime(startDate, TIMEZONE);
+    const zonedEnd = toZonedTime(endDate, TIMEZONE);
+    const zonedWeeks =
+        zonedStart <= zonedEnd
+            ? eachWeekOfInterval({ start: zonedStart, end: zonedEnd }, { weekStartsOn: WEEK_STARTS_ON })
+            : [];
 
     const weeklyBreakdown: WeeklyObligation[] = [];
     let totalDue = 0;
@@ -296,7 +298,7 @@ function calculateFlatmateBalance(
 
     // Get current weekly rate and schedule end date
     const activeSchedule = getActiveSchedule(schedules, now);
-    const currentRate = activeSchedule?.weeklyAmount ?? 0;
+    const currentRate = activeSchedule ? activeSchedule.weeklyAmount : null;
     const scheduleEndDate = activeSchedule?.endDate ?? null;
 
     // Build future schedules list: current schedule + any future schedules
@@ -333,7 +335,7 @@ function calculateFlatmateBalance(
         totalPaid,
         balance: totalPaid - totalDue,
         weeklyBreakdown,
-        currentWeeklyRate: currentRate || null,
+        currentWeeklyRate: currentRate,
         scheduleEndDate,
         futureSchedules,
     };
@@ -516,8 +518,9 @@ export interface LandlordPaymentSummary {
 }
 
 export async function getLandlordPaymentSummary(): Promise<LandlordPaymentSummary> {
-    // Get configured analysis start date
-    const analysisStartDate = await getAnalysisStartDate();
+    // Use the same resolved window as flatmate balances so dashboard totals
+    // always cover the exact same period.
+    const calcStartDate = await resolveStartDate();
 
     // Get all landlord payments (transactions with matchedLandlordId)
     const landlordPayments = await db
@@ -532,7 +535,7 @@ export async function getLandlordPaymentSummary(): Promise<LandlordPaymentSummar
             and(
                 isNotNull(transactions.matchedLandlordId),
                 eq(transactions.matchType, "landlord_payment"),
-                analysisStartDate ? gte(transactions.date, analysisStartDate) : undefined
+                gte(transactions.date, calcStartDate)
             )
         );
 
@@ -543,18 +546,18 @@ export async function getLandlordPaymentSummary(): Promise<LandlordPaymentSummar
     for (const payment of landlordPayments) {
         if (!payment.landlordId) continue;
 
-        // Amount is negative for outgoing payments, so we take absolute value
-        const absAmount = Math.abs(payment.amount);
-        totalPaid += absAmount;
+        // Outgoing rent is negative, so negate it (refunds naturally subtract)
+        const netAmount = -payment.amount;
+        totalPaid += netAmount;
 
         const existing = byLandlordMap.get(payment.landlordId);
         if (existing) {
-            existing.totalPaid += absAmount;
+            existing.totalPaid += netAmount;
             existing.transactionCount += 1;
         } else {
             byLandlordMap.set(payment.landlordId, {
                 landlordName: payment.landlordName,
-                totalPaid: absAmount,
+                totalPaid: netAmount,
                 transactionCount: 1,
             });
         }

@@ -20,21 +20,25 @@ export function SyncButton({ isAdmin, lastSyncTime, canRefresh, nextRefreshAt }:
     const handleSync = () => {
         setResult(null);
         startTransition(async () => {
-            const res = await syncTransactionsAction();
-            if ("error" in res) {
-                setResult({ success: false, message: res.error as string });
-            } else if (res.errors.length > 0) {
-                // A failed Akahu fetch or failed rows also land here — showing
-                // the green "Synced" toast for that hides real outages.
-                setResult({
-                    success: false,
-                    message: `Sync problem: ${res.errors[0]}${res.errors.length > 1 ? ` (+${res.errors.length - 1} more)` : ""}`,
-                });
-            } else {
-                setResult({
-                    success: true,
-                    message: `Synced: ${res.inserted} new, ${res.updated} updated`,
-                });
+            try {
+                const res = await syncTransactionsAction();
+                if ("error" in res) {
+                    setResult({ success: false, message: res.error as string });
+                } else if (res.errors.length > 0) {
+                    // A failed Akahu fetch or failed rows also land here — showing
+                    // the green "Synced" toast for that hides real outages.
+                    setResult({
+                        success: false,
+                        message: `Sync problem: ${res.errors[0]}${res.errors.length > 1 ? ` (+${res.errors.length - 1} more)` : ""}`,
+                    });
+                } else {
+                    setResult({
+                        success: true,
+                        message: `Synced: ${res.inserted} new, ${res.updated} updated`,
+                    });
+                }
+            } catch {
+                setResult({ success: false, message: "Network error during sync" });
             }
             setTimeout(() => setResult(null), 8000);
         });
@@ -43,34 +47,39 @@ export function SyncButton({ isAdmin, lastSyncTime, canRefresh, nextRefreshAt }:
     const handleRefresh = () => {
         setResult(null);
         startTransition(async () => {
-            const res = await triggerRefreshAction();
-            if ("error" in res) {
-                setResult({ success: false, message: res.error as string });
-            } else if (!res.success) {
-                setResult({ success: false, message: res.message });
-            } else {
-                setResult({ success: true, message: "Refresh triggered & synced!" });
+            try {
+                const res = await triggerRefreshAction();
+                if ("error" in res) {
+                    setResult({ success: false, message: res.error as string });
+                } else if (!res.success) {
+                    setResult({ success: false, message: res.message });
+                } else {
+                    setResult({ success: true, message: "Refresh triggered & synced!" });
+                }
+            } catch {
+                setResult({ success: false, message: "Network error triggering refresh" });
             }
-            setTimeout(() => setResult(null), 3000);
+            setTimeout(() => setResult(null), 5000);
         });
     };
 
     return (
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
             {result && (
                 <div
-                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm ${
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm max-w-xs sm:max-w-md truncate ${
                         result.success
                             ? "bg-emerald-500/20 text-emerald-400"
                             : "bg-rose-500/20 text-rose-400"
                     }`}
+                    title={result.message}
                 >
                     {result.success ? (
-                        <Check className="w-4 h-4" />
+                        <Check className="w-4 h-4 shrink-0" />
                     ) : (
-                        <AlertCircle className="w-4 h-4" />
+                        <AlertCircle className="w-4 h-4 shrink-0" />
                     )}
-                    {result.message}
+                    <span className="truncate">{result.message}</span>
                 </div>
             )}
 

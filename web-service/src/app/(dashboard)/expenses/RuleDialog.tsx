@@ -32,14 +32,21 @@ export function RuleDialog({ rule, categories, onClose, onSave }: RuleDialogProp
 
         setError(null);
         startTransition(async () => {
-            const result = rule
-                ? await updateExpenseRuleAction(formData)
-                : await addExpenseRuleAction(formData);
+            try {
+                if (rule) {
+                    formData.set("isActive", formData.get("isActive") === "true" ? "true" : "false");
+                }
+                const result = rule
+                    ? await updateExpenseRuleAction(formData)
+                    : await addExpenseRuleAction(formData);
 
-            if (result.error) {
-                setError(result.error);
-            } else {
-                onSave();
+                if (result.error) {
+                    setError(result.error);
+                } else {
+                    onSave();
+                }
+            } catch {
+                setError("Network error while saving rule");
             }
         });
     };
@@ -47,7 +54,7 @@ export function RuleDialog({ rule, categories, onClose, onSave }: RuleDialogProp
     const dialogContent = (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-            <div className="relative w-full max-w-lg glass rounded-2xl overflow-hidden animate-in fade-in zoom-in-95">
+            <div className="relative w-full max-w-lg glass rounded-2xl overflow-hidden animate-scale-in">
                 <form onSubmit={handleSubmit}>
                     <div className="p-5 border-b border-slate-700/50">
                         <h2 className="font-semibold text-lg">
@@ -158,7 +165,7 @@ export function RuleDialog({ rule, categories, onClose, onSave }: RuleDialogProp
                         </div>
 
                         {/* Options */}
-                        <div className="flex items-center gap-6 pt-2">
+                        <div className="flex flex-wrap items-center gap-6 pt-2">
                             <label className="flex items-center gap-2">
                                 <input
                                     type="checkbox"
@@ -170,10 +177,24 @@ export function RuleDialog({ rule, categories, onClose, onSave }: RuleDialogProp
                                 <span className="text-sm">Use regex</span>
                             </label>
 
+                            {rule && (
+                                <label className="flex items-center gap-2">
+                                    <input
+                                        type="checkbox"
+                                        name="isActive"
+                                        value="true"
+                                        defaultChecked={rule.isActive ?? true}
+                                        className="rounded border-slate-600"
+                                    />
+                                    <span className="text-sm">Active</span>
+                                </label>
+                            )}
+
                             <div className="flex items-center gap-2">
                                 <span className="text-sm">Match mode:</span>
                                 <select
                                     name="matchMode"
+                                    aria-label="Match mode"
                                     defaultValue={rule?.matchMode ?? "any"}
                                     className="px-2 py-1 bg-slate-700/50 border border-slate-600 rounded text-sm"
                                 >

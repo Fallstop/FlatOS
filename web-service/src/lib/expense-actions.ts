@@ -4,11 +4,12 @@ import { auth } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { expenseCategories, expenseMatchingRules, expenseTransactions } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
+import { eq, desc } from "drizzle-orm";
 import {
     manuallyMatchExpense,
     rematchAllExpenseTransactions,
-    seedDefaultExpenseData
+    seedDefaultExpenseData,
+    validateRegexPattern,
 } from "./expense-matching";
 
 // ============================================
@@ -45,6 +46,9 @@ export async function addExpenseCategoryAction(formData: FormData) {
 
     // Generate slug from name
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+    if (!slug) {
+        return { error: "Name must contain at least one letter or number" };
+    }
 
     // Check if slug exists
     const existing = await db
@@ -57,7 +61,8 @@ export async function addExpenseCategoryAction(formData: FormData) {
         return { error: "A category with this name already exists" };
     }
 
-    const sortOrder = sortOrderStr ? parseInt(sortOrderStr, 10) : 100;
+    const parsedSortOrder = sortOrderStr ? parseInt(sortOrderStr, 10) : 100;
+    const sortOrder = Number.isFinite(parsedSortOrder) ? parsedSortOrder : 100;
 
     try {
         await db.insert(expenseCategories).values({
@@ -71,6 +76,7 @@ export async function addExpenseCategoryAction(formData: FormData) {
         });
 
         revalidatePath("/expenses");
+        revalidatePath("/transactions");
         return { success: true };
     } catch (error) {
         console.error("Error adding expense category:", error);
@@ -90,7 +96,8 @@ export async function updateExpenseCategoryAction(formData: FormData) {
     const color = formData.get("color")?.toString().trim();
     const trackAllotments = formData.get("trackAllotments") === "true";
     const sortOrderStr = formData.get("sortOrder")?.toString();
-    const isActive = formData.get("isActive") !== "false";
+    const rawIsActive = formData.get("isActive")?.toString();
+    const isActive = rawIsActive !== undefined ? rawIsActive !== "false" : undefined;
 
     if (!id) {
         return { error: "Category ID is required" };
@@ -100,7 +107,8 @@ export async function updateExpenseCategoryAction(formData: FormData) {
         return { error: "Name is required" };
     }
 
-    const sortOrder = sortOrderStr ? parseInt(sortOrderStr, 10) : undefined;
+    const parsedSort = sortOrderStr ? parseInt(sortOrderStr, 10) : undefined;
+    const sortOrder = parsedSort !== undefined && Number.isFinite(parsedSort) ? parsedSort : undefined;
 
     try {
         await db
@@ -110,12 +118,13 @@ export async function updateExpenseCategoryAction(formData: FormData) {
                 icon: icon || undefined,
                 color: color || undefined,
                 trackAllotments,
-                sortOrder: sortOrder ?? undefined,
-                isActive,
+                sortOrder,
+                ...(isActive !== undefined ? { isActive } : {}),
             })
             .where(eq(expenseCategories.id, id));
 
         revalidatePath("/expenses");
+        revalidatePath("/transactions");
         return { success: true };
     } catch (error) {
         console.error("Error updating expense category:", error);
@@ -138,6 +147,7 @@ export async function deleteExpenseCategoryAction(id: string) {
         await db.delete(expenseCategories).where(eq(expenseCategories.id, id));
 
         revalidatePath("/expenses");
+        revalidatePath("/transactions");
         return { success: true };
     } catch (error) {
         console.error("Error deleting expense category:", error);
@@ -160,13 +170,13 @@ export async function getExpenseRulesAction(categoryId?: string) {
             .select()
             .from(expenseMatchingRules)
             .where(eq(expenseMatchingRules.categoryId, categoryId))
-            .orderBy(expenseMatchingRules.priority);
+            .orderBy(desc(expenseMatchingRules.priority));
     }
 
     return await db
         .select()
         .from(expenseMatchingRules)
-        .orderBy(expenseMatchingRules.priority);
+        .orderBy(desc(expenseMatchingRules.priority));
 }
 
 export async function addExpenseRuleAction(formData: FormData) {
@@ -182,7 +192,8 @@ export async function addExpenseRuleAction(formData: FormData) {
     const descriptionPattern = formData.get("descriptionPattern")?.toString().trim() || null;
     const accountPattern = formData.get("accountPattern")?.toString().trim() || null;
     const akahuCategory = formData.get("akahuCategory")?.toString().trim() || null;
-    const matchMode = (formData.get("matchMode")?.toString() as "any" | "all") || "any";
+    const rawMatchMode = formData.get("matchMode")?.toString();
+    const matchMode: "any" | "all" = rawMatchMode === "all" ? "all" : "any";
     const isRegex = formData.get("isRegex") === "true";
 
     if (!categoryId) {
@@ -198,7 +209,17 @@ export async function addExpenseRuleAction(formData: FormData) {
         return { error: "At least one matching pattern is required" };
     }
 
-    const priority = priorityStr ? parseInt(priorityStr, 10) : 100;
+    if (isRegex) {
+        for (const p of [merchantPattern, descriptionPattern, accountPattern]) {
+            if (p) {
+                const regexErr = validateRegexPattern(p);
+                if (regexErr) return { error: regexErr };
+            }
+        }
+    }
+
+    const parsedPriority = priorityStr ? parseInt(priorityStr, 10) : 100;
+    const priority = Number.isFinite(parsedPriority) ? parsedPriority : 100;
 
     try {
         await db.insert(expenseMatchingRules).values({
@@ -215,6 +236,7 @@ export async function addExpenseRuleAction(formData: FormData) {
         });
 
         revalidatePath("/expenses");
+        revalidatePath("/transactions");
         return { success: true };
     } catch (error) {
         console.error("Error adding expense rule:", error);
@@ -229,15 +251,18 @@ export async function updateExpenseRuleAction(formData: FormData) {
     }
 
     const id = formData.get("id")?.toString();
+    const categoryId = formData.get("categoryId")?.toString() || undefined;
     const name = formData.get("name")?.toString().trim();
     const priorityStr = formData.get("priority")?.toString();
     const merchantPattern = formData.get("merchantPattern")?.toString().trim() || null;
     const descriptionPattern = formData.get("descriptionPattern")?.toString().trim() || null;
     const accountPattern = formData.get("accountPattern")?.toString().trim() || null;
     const akahuCategory = formData.get("akahuCategory")?.toString().trim() || null;
-    const matchMode = (formData.get("matchMode")?.toString() as "any" | "all") || "any";
+    const rawMatchMode = formData.get("matchMode")?.toString();
+    const matchMode: "any" | "all" = rawMatchMode === "all" ? "all" : "any";
     const isRegex = formData.get("isRegex") === "true";
-    const isActive = formData.get("isActive") !== "false";
+    const rawIsActive = formData.get("isActive")?.toString();
+    const isActive = rawIsActive !== undefined ? rawIsActive !== "false" : undefined;
 
     if (!id) {
         return { error: "Rule ID is required" };
@@ -247,25 +272,52 @@ export async function updateExpenseRuleAction(formData: FormData) {
         return { error: "Rule name is required" };
     }
 
-    const priority = priorityStr ? parseInt(priorityStr, 10) : undefined;
+    if (!merchantPattern && !descriptionPattern && !accountPattern && !akahuCategory) {
+        return { error: "At least one matching pattern is required" };
+    }
+
+    if (isRegex) {
+        for (const p of [merchantPattern, descriptionPattern, accountPattern]) {
+            if (p) {
+                const regexErr = validateRegexPattern(p);
+                if (regexErr) return { error: regexErr };
+            }
+        }
+    }
+
+    if (categoryId) {
+        const [cat] = await db
+            .select({ id: expenseCategories.id })
+            .from(expenseCategories)
+            .where(eq(expenseCategories.id, categoryId))
+            .limit(1);
+        if (!cat) {
+            return { error: "Selected category not found" };
+        }
+    }
+
+    const parsedPriority = priorityStr ? parseInt(priorityStr, 10) : undefined;
+    const priority = parsedPriority !== undefined && Number.isFinite(parsedPriority) ? parsedPriority : undefined;
 
     try {
         await db
             .update(expenseMatchingRules)
             .set({
+                ...(categoryId ? { categoryId } : {}),
                 name,
-                priority: priority ?? undefined,
+                priority,
                 merchantPattern,
                 descriptionPattern,
                 accountPattern,
                 akahuCategory,
                 matchMode,
                 isRegex,
-                isActive,
+                ...(isActive !== undefined ? { isActive } : {}),
             })
             .where(eq(expenseMatchingRules.id, id));
 
         revalidatePath("/expenses");
+        revalidatePath("/transactions");
         return { success: true };
     } catch (error) {
         console.error("Error updating expense rule:", error);
@@ -284,16 +336,16 @@ export async function deleteExpenseRuleAction(id: string) {
     }
 
     try {
-        // Clear rule reference from any expense transactions that used this rule
-        await db
-            .update(expenseTransactions)
-            .set({ matchedRuleId: null })
-            .where(eq(expenseTransactions.matchedRuleId, id));
-
-        // Now delete the rule
-        await db.delete(expenseMatchingRules).where(eq(expenseMatchingRules.id, id));
+        db.transaction((tx) => {
+            tx.update(expenseTransactions)
+                .set({ matchedRuleId: null })
+                .where(eq(expenseTransactions.matchedRuleId, id))
+                .run();
+            tx.delete(expenseMatchingRules).where(eq(expenseMatchingRules.id, id)).run();
+        });
 
         revalidatePath("/expenses");
+        revalidatePath("/transactions");
         return { success: true };
     } catch (error) {
         console.error("Error deleting expense rule:", error);
@@ -310,8 +362,8 @@ export async function manuallyMatchExpenseAction(
     categoryId: string | null
 ) {
     const session = await auth();
-    if (!session?.user?.id) {
-        return { error: "Unauthorized" };
+    if (!session?.user?.id || session.user.role !== "admin") {
+        return { error: "Unauthorized - admin access required" };
     }
 
     try {
@@ -424,6 +476,14 @@ export async function importExpenseDataAction(jsonData: string) {
             const existingBySlug = new Map(existingCategories.map((c) => [c.slug, c]));
             const importedSlugs = new Set(data.categories.map((c) => c.slug));
 
+            // Remove categories not present in the import FIRST so renaming an
+            // existing category to a removed category's name won't hit UNIQUE.
+            for (const cat of existingCategories) {
+                if (!importedSlugs.has(cat.slug)) {
+                    tx.delete(expenseCategories).where(eq(expenseCategories.id, cat.id)).run();
+                }
+            }
+
             const categorySlugToId = new Map<string, string>();
 
             for (const cat of data.categories) {
@@ -454,14 +514,6 @@ export async function importExpenseDataAction(jsonData: string) {
                 categoriesImported++;
             }
 
-            // Remove categories not present in the import (cascades to their
-            // rules and categorized transactions — they're deliberately gone).
-            for (const cat of existingCategories) {
-                if (!importedSlugs.has(cat.slug)) {
-                    tx.delete(expenseCategories).where(eq(expenseCategories.id, cat.id)).run();
-                }
-            }
-
             // Rules are fully replaced; clear stale rule references first.
             tx.update(expenseTransactions).set({ matchedRuleId: null }).run();
             tx.delete(expenseMatchingRules).run();
@@ -472,17 +524,27 @@ export async function importExpenseDataAction(jsonData: string) {
                     errors.push(`Rule "${rule.name}" references unknown category "${rule.categorySlug}"`);
                     continue;
                 }
+                if (rule.isRegex) {
+                    const badRegex = [rule.merchantPattern, rule.descriptionPattern, rule.accountPattern]
+                        .filter((p): p is string => Boolean(p))
+                        .map(validateRegexPattern)
+                        .find((err) => err !== null);
+                    if (badRegex) {
+                        errors.push(`Rule "${rule.name}": ${badRegex}`);
+                        continue;
+                    }
+                }
 
                 tx.insert(expenseMatchingRules)
                     .values({
                         categoryId,
                         name: rule.name,
-                        priority: rule.priority ?? 100,
+                        priority: Number.isFinite(rule.priority) ? rule.priority : 100,
                         merchantPattern: rule.merchantPattern,
                         descriptionPattern: rule.descriptionPattern,
                         accountPattern: rule.accountPattern,
                         akahuCategory: rule.akahuCategory,
-                        matchMode: rule.matchMode ?? "any",
+                        matchMode: rule.matchMode === "all" ? "all" : "any",
                         isRegex: rule.isRegex ?? false,
                         isActive: rule.isActive ?? true,
                     })
@@ -496,6 +558,7 @@ export async function importExpenseDataAction(jsonData: string) {
     }
 
     revalidatePath("/expenses");
+    revalidatePath("/transactions");
 
     return {
         success: true,

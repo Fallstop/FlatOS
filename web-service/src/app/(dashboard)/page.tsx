@@ -127,7 +127,11 @@ export default async function DashboardPage() {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-8 animate-fade-in">
                 <div>
-                    <h1 className="text-2xl font-bold">Welcome back, {session?.user?.name?.split(" ")[0]}</h1>
+                    <h1 className="text-2xl font-bold">
+                        {session?.user?.name?.split(" ")[0]
+                            ? `Welcome back, ${session.user.name.split(" ")[0]}`
+                            : "Welcome back"}
+                    </h1>
                     {lastSyncTime && !isSyncStale(lastSyncTime) ? (
                         <p className="text-slate-400 mt-1">
                             Last synced {formatDistanceToNow(lastSyncTime, { addSuffix: true })}
@@ -165,9 +169,9 @@ export default async function DashboardPage() {
                 /></div>
                 <div className="animate-fade-in-up stagger-3"><StatCard
                     title="Net Balance"
-                    value={`${totalIn - totalOut < 0 ? "-" : ""}$${formatMoney(totalIn - totalOut)}`}
+                    value={`${Math.round((totalIn - totalOut) * 100) < 0 ? "-" : ""}$${formatMoney(totalIn - totalOut)}`}
                     subtitle="In - Out"
-                    icon={totalIn - totalOut < 0
+                    icon={Math.round((totalIn - totalOut) * 100) < 0
                         ? <TrendingDown className="w-5 h-5 text-rose-400" />
                         : <TrendingUp className="w-5 h-5 text-emerald-400" />}
                 /></div>
@@ -178,7 +182,7 @@ export default async function DashboardPage() {
                     icon={<Users className="w-5 h-5 text-amber-400" />}
                 /></div>
                 {landlordSummary.totalPaid > 0 && (
-                    <div className="animate-fade-in-up" style={{ animationDelay: '0.2s' }}><StatCard
+                    <div className="animate-fade-in-up opacity-0" style={{ animationDelay: "0.2s", animationFillMode: "forwards" }}><StatCard
                         title="Landlord Expenses"
                         value={`$${formatMoney(landlordSummary.totalPaid)}`}
                         subtitle="Rent paid out"
@@ -256,10 +260,10 @@ export default async function DashboardPage() {
                                                 ? "text-amber-400"
                                                 : "text-slate-400"
                                         }`}>
-                                            ${fm.amountPaid.toFixed(0)}
+                                            ${formatMoney(fm.amountPaid)}
                                         </span>
                                         <span className="text-slate-500"> / </span>
-                                        <span className="text-slate-400">${fm.amountDue.toFixed(0)}</span>
+                                        <span className="text-slate-400">${formatMoney(fm.amountDue)}</span>
                                     </div>
                                 </div>
                             ))
@@ -293,7 +297,7 @@ export default async function DashboardPage() {
                                     ? "You need to add flatmates first. "
                                     : ""}
                                 {weekSummary.every((s) => s.amountDue === 0) && flatmateCount[0]?.count > 0
-                                    ? "Configure payment schedules to start tracking payments."
+                                    ? "Configure payment schedules to start tracking payments. "
                                     : ""}
                                 Go to <Link href="/users" className="text-emerald-400 hover:underline">Flatmates</Link> to add users, then set up the{" "}
                                 <Link href="/schedule" className="text-emerald-400 hover:underline">Payment Schedule</Link>.

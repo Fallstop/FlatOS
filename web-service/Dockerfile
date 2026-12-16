@@ -17,14 +17,10 @@ RUN pnpm rebuild better-sqlite3
 
 FROM base AS builder
 WORKDIR /app
-RUN apk add --no-cache libc6-compat python3 make g++
 RUN corepack enable && corepack prepare pnpm@11.9.0 --activate
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY web-service/ .
-
-# Rebuild better-sqlite3 for the builder stage architecture
-RUN pnpm rebuild better-sqlite3
 
 # Disable Next.js telemetry
 ENV NEXT_TELEMETRY_DISABLED=1
@@ -86,6 +82,6 @@ ENV HOSTNAME="0.0.0.0"
 
 # Health check using node since wget may not be available
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-  CMD node -e "fetch('http://localhost:3000/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
+  CMD node -e "fetch('http://localhost:' + (process.env.PORT || 3000) + '/api/health').then(r => r.ok ? process.exit(0) : process.exit(1)).catch(() => process.exit(1))"
 
 CMD ["./scripts/start.sh"]

@@ -50,10 +50,13 @@ export type WeekPaymentStatus = "in-progress" | PaymentStatus;
  * (or "overpaid" if money still came in).
  */
 export function derivePaymentStatus(amountPaid: number, amountDue: number): PaymentStatus {
-    if (amountDue <= 0) return amountPaid > 0 ? "overpaid" : "paid";
-    if (amountPaid >= amountDue * OVERPAID_THRESHOLD) return "overpaid";
-    if (amountPaid >= amountDue * PAID_THRESHOLD) return "paid";
-    if (amountPaid > 0) return "partial";
+    if (amountDue <= 0) return amountPaid > 0.005 ? "overpaid" : "paid";
+    // Small epsilon prevents IEEE-754 products like 200 * 1.1 = 220.00000000000003
+    // from rejecting exact threshold payments.
+    const EPS = 1e-6;
+    if (amountPaid + EPS >= amountDue * OVERPAID_THRESHOLD) return "overpaid";
+    if (amountPaid + EPS >= amountDue * PAID_THRESHOLD) return "paid";
+    if (amountPaid > 0.005) return "partial";
     return "unpaid";
 }
 

@@ -1,10 +1,10 @@
 "use client";
 
 import { useState, useRef, useEffect, useMemo } from "react";
-import { DayPicker } from "react-day-picker";
+import { DayPicker, getDefaultClassNames } from "react-day-picker";
 import { format, isSaturday, isFriday, previousSaturday, nextFriday } from "date-fns";
 import { WEEK_STARTS_ON } from "@/lib/constants";
-import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, X } from "lucide-react";
 import "react-day-picker/style.css";
 
 interface WeekDatePickerProps {
@@ -13,6 +13,10 @@ interface WeekDatePickerProps {
     defaultValue?: string;
     onChange?: (date: string) => void;
     required?: boolean;
+    /** Allow clearing the selected date back to empty (e.g. "ongoing" end date) */
+    clearable?: boolean;
+    /** Align calendar popover left (default) or right (prevents overflow in right columns) */
+    align?: "left" | "right";
     /** 'start' aligns to Saturday, 'end' aligns to Friday */
     weekAlign: "start" | "end";
     label?: string;
@@ -54,21 +58,25 @@ export function WeekDatePicker({
     defaultValue,
     onChange,
     required,
+    clearable,
+    align = "left",
     weekAlign,
     label,
     placeholder,
     disabled,
 }: WeekDatePickerProps) {
     const [isOpen, setIsOpen] = useState(false);
+    const defaultClassNames = useMemo(() => getDefaultClassNames(), []);
     
     // Compute the effective date from props
+    const isControlled = value !== undefined;
     const controlledDate = useMemo(() => parseDate(value), [value]);
     const initialDate = useMemo(() => parseDate(defaultValue), [defaultValue]);
     
     const [internalDate, setInternalDate] = useState<Date | undefined>(initialDate);
     
-    // Use controlled value if provided, otherwise internal state
-    const selectedDate = controlledDate ?? internalDate;
+    // Distinguish controlled vs uncontrolled so value="" truly clears
+    const selectedDate = isControlled ? controlledDate : internalDate;
     
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -96,6 +104,16 @@ export function WeekDatePicker({
         }
     };
 
+    const handleClear = (e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (disabled) return;
+        setInternalDate(undefined);
+        setIsOpen(false);
+        if (onChange) {
+            onChange("");
+        }
+    };
+
     // Determine which days to highlight (Saturdays for start, Fridays for end)
     const isValidDay = (date: Date) => {
         if (weekAlign === "start") {
@@ -120,26 +138,43 @@ export function WeekDatePicker({
             {/* Hidden input for form submission */}
             <input type="hidden" name={name} value={formattedValue} />
             
-            {/* Display button */}
-            <button
-                type="button"
-                onClick={() => !disabled && setIsOpen(!isOpen)}
-                disabled={disabled}
-                className={`w-full flex items-center gap-2 px-3 py-2 bg-slate-700 border border-slate-600 rounded-lg text-left transition-colors ${
-                    disabled 
-                        ? "opacity-50 cursor-not-allowed" 
-                        : "hover:border-slate-500 focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
-                }`}
-            >
-                <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
-                <span className={displayValue ? "text-white" : "text-slate-400"}>
-                    {displayValue || placeholder || `Select ${weekAlign === "start" ? "Saturday" : "Friday"}`}
-                </span>
-            </button>
+            {/* Display button + optional clear */}
+            <div className="relative flex items-center">
+                <button
+                    type="button"
+                    onClick={() => !disabled && setIsOpen(!isOpen)}
+                    disabled={disabled}
+                    className={`w-full flex items-center gap-2 px-3 py-2 ${clearable && selectedDate ? "pr-8" : ""} bg-slate-700 border border-slate-600 rounded-lg text-left transition-colors ${
+                        disabled
+                            ? "opacity-50 cursor-not-allowed"
+                            : "hover:border-slate-500 focus:ring-2 focus:ring-emerald-500 focus:border-transparent"
+                    }`}
+                >
+                    <Calendar className="w-4 h-4 text-slate-400 shrink-0" />
+                    <span className={`truncate ${displayValue ? "text-white" : "text-slate-400"}`}>
+                        {displayValue || placeholder || `Select ${weekAlign === "start" ? "Saturday" : "Friday"}`}
+                    </span>
+                </button>
+                {clearable && selectedDate && !disabled && (
+                    <button
+                        type="button"
+                        onClick={handleClear}
+                        aria-label={`Clear ${label ?? "date"}`}
+                        title="Clear date (set ongoing)"
+                        className="absolute right-2 p-1 rounded hover:bg-slate-600 text-slate-400 hover:text-white transition-colors"
+                    >
+                        <X className="w-3.5 h-3.5" />
+                    </button>
+                )}
+            </div>
 
             {/* Calendar dropdown */}
             {isOpen && (
-                <div className="absolute z-50 mt-2 p-3 bg-slate-800 border border-slate-700 rounded-xl shadow-xl">
+                <div
+                    className={`absolute z-50 mt-2 p-3 bg-slate-800 border border-slate-700 rounded-xl shadow-xl ${
+                        align === "right" ? "right-0" : "left-0"
+                    }`}
+                >
                     <div className="text-xs text-slate-400 mb-2 text-center">
                         {weekAlign === "start" 
                             ? "Select a Saturday (week start)" 
@@ -176,15 +211,16 @@ export function WeekDatePicker({
                             } as React.CSSProperties,
                         }}
                         classNames={{
-                            root: "rdp-dark",
-                            month_caption: "text-white font-medium mb-2",
-                            weekday: "text-slate-400 text-xs",
-                            day: "text-white hover:bg-slate-700 rounded-lg transition-colors p-2",
-                            selected: "bg-emerald-600 text-white hover:bg-emerald-500",
-                            today: "ring-1 ring-emerald-400",
-                            outside: "text-slate-600",
-                            disabled: "text-slate-700",
-                            chevron: "text-slate-400",
+                            ...defaultClassNames,
+                            root: `${defaultClassNames.root} rdp-dark`,
+                            month_caption: `${defaultClassNames.month_caption} text-white font-medium mb-2`,
+                            weekday: `${defaultClassNames.weekday} text-slate-400 text-xs`,
+                            day: `${defaultClassNames.day} text-white hover:bg-slate-700 rounded-lg transition-colors`,
+                            selected: `${defaultClassNames.selected} bg-emerald-600 text-white hover:bg-emerald-500`,
+                            today: `${defaultClassNames.today} ring-1 ring-emerald-400`,
+                            outside: `${defaultClassNames.outside} text-slate-600`,
+                            disabled: `${defaultClassNames.disabled} text-slate-700`,
+                            chevron: `${defaultClassNames.chevron} text-slate-400`,
                         }}
                         components={{
                             Chevron: ({ orientation }) => (

@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import { addScheduleAction } from "@/lib/actions";
 import { format, previousSaturday, isSaturday } from "date-fns";
+import { toZonedTime } from "date-fns-tz";
+import { TIMEZONE } from "@/lib/constants";
 import { WeekDatePicker } from "@/components/WeekDatePicker";
 
 interface AddScheduleDialogProps {
@@ -15,9 +17,9 @@ interface AddScheduleDialogProps {
     isOpen?: boolean;
 }
 
-// Get the nearest Saturday for default start date
+// Get the nearest Saturday on the flat's calendar for default start date
 function getDefaultSaturday(): string {
-    const today = new Date();
+    const today = toZonedTime(new Date(), TIMEZONE);
     const saturday = isSaturday(today) ? today : previousSaturday(today);
     return format(saturday, "yyyy-MM-dd");
 }
@@ -51,14 +53,18 @@ export function AddScheduleDialog({
         setIsSubmitting(true);
         setError(null);
 
-        const formData = new FormData(e.currentTarget);
-        const result = await addScheduleAction(formData);
+        try {
+            const formData = new FormData(e.currentTarget);
+            const result = await addScheduleAction(formData);
 
-        if (result.error) {
-            setError(result.error);
-            setIsSubmitting(false);
-        } else {
-            handleClose();
+            if (result.error) {
+                setError(result.error);
+            } else {
+                handleClose();
+            }
+        } catch {
+            setError("Network error while adding schedule");
+        } finally {
             setIsSubmitting(false);
         }
     };
@@ -88,6 +94,7 @@ export function AddScheduleDialog({
                     <h2 className="text-xl font-bold">Add Payment Schedule</h2>
                     <button
                         onClick={handleClose}
+                        aria-label="Close"
                         className="p-2 rounded-lg hover:bg-slate-700 transition-colors"
                     >
                         <X className="w-5 h-5" />
@@ -144,7 +151,9 @@ export function AddScheduleDialog({
                                 name="endDate"
                                 label="End Date"
                                 weekAlign="end"
-                                placeholder="Select Friday"
+                                clearable
+                                align="right"
+                                placeholder="Ongoing"
                             />
                             <p className="text-xs text-slate-500 mt-1">Leave empty for ongoing</p>
                         </div>

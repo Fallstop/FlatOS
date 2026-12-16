@@ -26,15 +26,20 @@ export function EditScheduleDialog({ schedule, flatmates, onClose }: EditSchedul
         setIsSubmitting(true);
         setError(null);
 
-        const formData = new FormData(e.currentTarget);
-        formData.set("id", schedule.id);
-        const result = await updateScheduleAction(formData);
+        try {
+            const formData = new FormData(e.currentTarget);
+            formData.set("id", schedule.id);
+            const result = await updateScheduleAction(formData);
 
-        if (result.error) {
-            setError(result.error);
+            if (result.error) {
+                setError(result.error);
+            } else {
+                onClose();
+            }
+        } catch {
+            setError("Network error while saving schedule");
+        } finally {
             setIsSubmitting(false);
-        } else {
-            onClose();
         }
     };
 
@@ -46,13 +51,18 @@ export function EditScheduleDialog({ schedule, flatmates, onClose }: EditSchedul
         setIsDeleting(true);
         setError(null);
 
-        const result = await deleteScheduleAction(schedule.id);
+        try {
+            const result = await deleteScheduleAction(schedule.id);
 
-        if (result.error) {
-            setError(result.error);
+            if (result.error) {
+                setError(result.error);
+            } else {
+                onClose();
+            }
+        } catch {
+            setError("Network error while deleting schedule");
+        } finally {
             setIsDeleting(false);
-        } else {
-            onClose();
         }
     };
 
@@ -109,8 +119,10 @@ export function EditScheduleDialog({ schedule, flatmates, onClose }: EditSchedul
                                 name="endDate"
                                 label="End Date"
                                 weekAlign="end"
+                                clearable
+                                align="right"
                                 defaultValue={schedule.endDate ? formatInTimeZone(schedule.endDate, TIMEZONE, "yyyy-MM-dd") : undefined}
-                                placeholder="Select Friday"
+                                placeholder="Ongoing"
                             />
                             <p className="text-xs text-slate-500 mt-1">Leave empty for ongoing</p>
                         </div>
@@ -135,15 +147,15 @@ export function EditScheduleDialog({ schedule, flatmates, onClose }: EditSchedul
                         </div>
                     )}
 
-                    <div className="flex items-center gap-3 pt-4">
+                    <div className="flex flex-wrap items-center gap-2 pt-4">
                         <button
                             type="button"
                             onClick={handleDelete}
                             disabled={isSubmitting || isDeleting}
-                            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                            className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 disabled:opacity-50 disabled:cursor-not-allowed transition-colors text-sm"
                         >
                             <Trash2 className="w-4 h-4" />
-                            {isDeleting ? "Deleting..." : "Delete Schedule"}
+                            {isDeleting ? "Deleting..." : "Delete"}
                         </button>
                         <div className="flex-1" />
                         <button

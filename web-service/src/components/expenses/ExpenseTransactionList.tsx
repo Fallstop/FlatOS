@@ -8,6 +8,7 @@ import type { ExpenseTransactionWithDetails } from "@/lib/expense-calculations";
 import type { Transaction } from "@/lib/db/schema";
 import { TransactionDetailModal } from "@/components/TransactionDetailModal";
 import { getExpenseIcon, getColorClasses } from "@/lib/expense-ui";
+import { formatMoney } from "@/lib/utils";
 
 import { TIMEZONE } from "@/lib/constants";
 
@@ -68,7 +69,7 @@ export function ExpenseTransactionList({
                                 </div>
                                 <div className="flex items-center gap-2 text-sm text-slate-400">
                                     <span>
-                                        {formatInTimeZone(transaction.date, TIMEZONE, "d MMM · h:mm a")}
+                                        {formatInTimeZone(transaction.date, TIMEZONE, "d MMM yyyy · h:mm a")}
                                     </span>
                                     {showCategoryBadge && (
                                         <span className={`text-xs ${colors.text}`}>
@@ -80,8 +81,8 @@ export function ExpenseTransactionList({
 
                             {/* Amount */}
                             <div className="text-right shrink-0">
-                                <span className="font-mono font-medium text-rose-400">
-                                    -${Math.abs(transaction.amount).toFixed(2)}
+                                <span className={`font-mono font-medium ${transaction.amount > 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                                    {transaction.amount > 0 ? "+" : "-"}${formatMoney(transaction.amount)}
                                 </span>
                             </div>
                         </div>

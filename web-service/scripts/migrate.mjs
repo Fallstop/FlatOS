@@ -1,10 +1,12 @@
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
-import { existsSync, mkdirSync, readdirSync } from "fs";
-import { dirname } from "path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 const dbPath = process.env.SQLITE_DB_PATH || "./data/sqlite.db";
+const migrationsFolder = "./drizzle";
 
 // Ensure directory exists
 const dir = dirname(dbPath);
@@ -15,57 +17,99 @@ if (!existsSync(dir)) {
 console.log(`Running migrations on database: ${dbPath}`);
 
 const sqlite = new Database(dbPath);
+sqlite.pragma("journal_mode = WAL");
+sqlite.pragma("busy_timeout = 5000");
 const db = drizzle(sqlite);
 
-/**
- * Check if the migrations table exists and if schema was created with push.
- * If so, mark all existing migrations as applied.
- */
-function initializeMigrationsForPushDatabase() {
-    // Check if __drizzle_migrations table exists
-    const migrationsTableExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'"
-    ).get();
+function loadJournalMigrations() {
+    const journalPath = join(migrationsFolder, "meta", "_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf-8"));
+    return journal.entries.map((entry) => {
+        const sqlContent = readFileSync(join(migrationsFolder, `${entry.tag}.sql`), "utf-8");
+        const hash = createHash("sha256").update(sqlContent).digest("hex");
+        return { tag: entry.tag, when: entry.when, hash };
+    });
+}
 
+/**
+ * Clean up legacy filename-based entries in __drizzle_migrations that an
+ * earlier version of this script wrote with created_at = Date.now(). Those
+ * future timestamps would otherwise cause Drizzle's migrator to silently skip
+ * all subsequent migrations forever.
+ */
+function repairLegacyMigrationRows(journalEntries) {
+    const migrationsTableExists = sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
+        .get();
+    if (!migrationsTableExists) return;
+
+    const tagSet = new Set(journalEntries.map((e) => e.tag));
+    const rows = sqlite.prepare("SELECT id, hash, created_at FROM __drizzle_migrations").all();
+    const deleteByHash = sqlite.prepare("DELETE FROM __drizzle_migrations WHERE hash = ?");
+    const existingHashes = new Set(rows.map((r) => r.hash));
+    const insertStmt = sqlite.prepare(
+        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)"
+    );
+
+    for (const row of rows) {
+        if (tagSet.has(row.hash)) {
+            const entry = journalEntries.find((e) => e.tag === row.hash);
+            deleteByHash.run(row.hash);
+            if (entry && !existingHashes.has(entry.hash)) {
+                insertStmt.run(entry.hash, entry.when);
+                existingHashes.add(entry.hash);
+            }
+            console.log(`  Repaired legacy migration tracking row: ${row.hash}`);
+        }
+    }
+}
+
+/**
+ * Bootstrap __drizzle_migrations only for legacy databases that were created
+ * with `drizzle-kit push` (tables exist, __drizzle_migrations does not).
+ */
+function initializeMigrationsForPushDatabase(journalEntries) {
+    const migrationsTableExists = sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'")
+        .get();
     if (migrationsTableExists) {
-        return false; // Table exists, let normal migration run
+        return false;
     }
 
-    // Check if any of our app tables exist (indicating push was used)
-    const usersTableExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
-    ).get();
-
-    if (!usersTableExists) {
-        return false; // Fresh database, let normal migration run
+    const userTableExists = sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='user'")
+        .get();
+    if (!userTableExists) {
+        return false; // Fresh database — let Drizzle migrate create everything
     }
 
     console.log("Database was created with 'drizzle-kit push' - initializing migration tracking...");
 
-    // Create the migrations table
     sqlite.exec(`
         CREATE TABLE IF NOT EXISTS __drizzle_migrations (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             hash TEXT NOT NULL,
-            created_at INTEGER
+            created_at numeric
         )
     `);
-
-    // Get all migration files and mark them as applied
-    const migrationsFolder = "./drizzle";
-    const migrationFiles = readdirSync(migrationsFolder)
-        .filter(f => f.endsWith(".sql"))
-        .sort();
 
     const insertStmt = sqlite.prepare(
         "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)"
     );
 
-    for (const file of migrationFiles) {
-        // Drizzle uses the filename (without .sql) as the hash
-        const hash = file.replace(".sql", "");
-        insertStmt.run(hash, Date.now());
-        console.log(`  Marked as applied: ${file}`);
+    const hasLandlords = Boolean(
+        sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='landlords'").get()
+    );
+    const hasExpenses = Boolean(
+        sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='expense_categories'").get()
+    );
+
+    for (const entry of journalEntries) {
+        // Only mark migrations whose schema is actually present
+        if (entry.tag === "0004_thin_ultimatum" && !hasLandlords) continue;
+        if (entry.tag === "0005_elite_gideon" && !hasExpenses) continue;
+        insertStmt.run(entry.hash, entry.when);
+        console.log(`  Marked as applied: ${entry.tag}`);
     }
 
     console.log("Migration tracking initialized.");
@@ -73,215 +117,48 @@ function initializeMigrationsForPushDatabase() {
 }
 
 /**
- * Mark a specific migration as applied if not already tracked.
+ * Ensure secondary performance indexes exist (idempotent).
  */
-function markMigrationAsApplied(migrationName) {
-    // Ensure migrations table exists
+function ensureIndexes() {
     sqlite.exec(`
-        CREATE TABLE IF NOT EXISTS __drizzle_migrations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            hash TEXT NOT NULL,
-            created_at INTEGER
-        )
+        CREATE INDEX IF NOT EXISTS idx_transactions_date ON transactions (date);
+        CREATE INDEX IF NOT EXISTS idx_transactions_matched_user_id ON transactions (matched_user_id);
+        CREATE INDEX IF NOT EXISTS idx_transactions_match_type ON transactions (match_type);
+        CREATE INDEX IF NOT EXISTS idx_transactions_matched_landlord_id ON transactions (matched_landlord_id);
+        CREATE INDEX IF NOT EXISTS idx_payment_schedules_user_id ON payment_schedules (user_id);
+        CREATE INDEX IF NOT EXISTS idx_expense_transactions_category_id ON expense_transactions (category_id);
+        CREATE INDEX IF NOT EXISTS idx_expense_matching_rules_category_id ON expense_matching_rules (category_id);
     `);
-
-    const existing = sqlite.prepare(
-        "SELECT id FROM __drizzle_migrations WHERE hash = ?"
-    ).get(migrationName);
-
-    if (!existing) {
-        sqlite.prepare(
-            "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)"
-        ).run(migrationName, Date.now());
-        console.log(`  Marked migration as applied: ${migrationName}`);
-        return true;
-    }
-    return false;
-}
-
-/**
- * Apply any schema changes that might be missing from push-created databases.
- * Also marks the corresponding migrations as applied if schema already exists.
- */
-function applyMissingSchemaChanges() {
-    // These patches only apply to legacy databases created with 'drizzle-kit push'.
-    // On a fresh database the drizzle migrator creates the full schema, so
-    // patching here would crash (e.g. ALTER on a not-yet-existing table).
-    const transactionsExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='transactions'"
-    ).get();
-
-    if (!transactionsExists) {
-        // Earlier crash-looped runs of this script may have left behind an
-        // empty landlords table, which would collide with migration 0004.
-        const strayLandlords = sqlite.prepare(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='landlords'"
-        ).get();
-        if (strayLandlords) {
-            const rowCount = sqlite.prepare("SELECT COUNT(*) as count FROM landlords").get();
-            if (rowCount.count === 0) {
-                console.log("Dropping stray empty 'landlords' table left by a failed migration run...");
-                sqlite.exec("DROP TABLE landlords");
-            }
-        }
-        console.log("Fresh database detected - skipping legacy schema patches.");
-        return;
-    }
-
-    // Check and add landlords table if missing
-    const landlordsExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='landlords'"
-    ).get();
-
-    if (!landlordsExists) {
-        console.log("Creating missing 'landlords' table...");
-        sqlite.exec(`
-            CREATE TABLE landlords (
-                id TEXT PRIMARY KEY NOT NULL,
-                name TEXT NOT NULL,
-                bank_account_pattern TEXT,
-                matching_name TEXT,
-                created_at INTEGER,
-                updated_at INTEGER
-            )
-        `);
-    }
-
-    // Check and add matched_landlord_id column if missing
-    const txColumns = sqlite.prepare("PRAGMA table_info(transactions)").all();
-    const hasMatchedLandlordId = txColumns.some(col => col.name === "matched_landlord_id");
-
-    if (!hasMatchedLandlordId) {
-        console.log("Adding missing 'matched_landlord_id' column to transactions...");
-        sqlite.exec("ALTER TABLE transactions ADD COLUMN matched_landlord_id TEXT");
-    }
-
-    // Check and add manual_match column if missing
-    const hasManualMatch = txColumns.some(col => col.name === "manual_match");
-
-    if (!hasManualMatch) {
-        console.log("Adding missing 'manual_match' column to transactions...");
-        sqlite.exec("ALTER TABLE transactions ADD COLUMN manual_match INTEGER DEFAULT 0");
-    }
-
-    // If landlords table exists (either we just created it or it existed before),
-    // mark migration 0004 as applied so drizzle doesn't try to run it again
-    const landlordsNowExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='landlords'"
-    ).get();
-    if (landlordsNowExists) {
-        markMigrationAsApplied("0004_thin_ultimatum");
-    }
-
-    // Check and create expense_categories table if missing (from migration 0005)
-    const expenseCategoriesExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='expense_categories'"
-    ).get();
-
-    if (!expenseCategoriesExists) {
-        console.log("Creating missing 'expense_categories' table...");
-        sqlite.exec(`
-            CREATE TABLE expense_categories (
-                id TEXT PRIMARY KEY NOT NULL,
-                name TEXT NOT NULL,
-                slug TEXT NOT NULL,
-                icon TEXT NOT NULL,
-                color TEXT NOT NULL,
-                track_allotments INTEGER DEFAULT 0,
-                sort_order INTEGER DEFAULT 0,
-                is_active INTEGER DEFAULT 1,
-                created_at INTEGER
-            );
-            CREATE UNIQUE INDEX expense_categories_name_unique ON expense_categories (name);
-            CREATE UNIQUE INDEX expense_categories_slug_unique ON expense_categories (slug);
-        `);
-    }
-
-    // Check and create expense_matching_rules table if missing
-    const expenseMatchingRulesExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='expense_matching_rules'"
-    ).get();
-
-    if (!expenseMatchingRulesExists) {
-        console.log("Creating missing 'expense_matching_rules' table...");
-        sqlite.exec(`
-            CREATE TABLE expense_matching_rules (
-                id TEXT PRIMARY KEY NOT NULL,
-                category_id TEXT NOT NULL,
-                name TEXT NOT NULL,
-                priority INTEGER DEFAULT 100 NOT NULL,
-                merchant_pattern TEXT,
-                description_pattern TEXT,
-                account_pattern TEXT,
-                akahu_category TEXT,
-                match_mode TEXT DEFAULT 'any',
-                is_regex INTEGER DEFAULT 0,
-                is_active INTEGER DEFAULT 1,
-                created_at INTEGER,
-                FOREIGN KEY (category_id) REFERENCES expense_categories(id) ON UPDATE NO ACTION ON DELETE CASCADE
-            )
-        `);
-    }
-
-    // Check and create expense_transactions table if missing
-    const expenseTransactionsExists = sqlite.prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='expense_transactions'"
-    ).get();
-
-    if (!expenseTransactionsExists) {
-        console.log("Creating missing 'expense_transactions' table...");
-        sqlite.exec(`
-            CREATE TABLE expense_transactions (
-                id TEXT PRIMARY KEY NOT NULL,
-                transaction_id TEXT NOT NULL,
-                category_id TEXT NOT NULL,
-                matched_rule_id TEXT,
-                match_confidence REAL,
-                manual_match INTEGER DEFAULT 0,
-                created_at INTEGER,
-                FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON UPDATE NO ACTION ON DELETE CASCADE,
-                FOREIGN KEY (category_id) REFERENCES expense_categories(id) ON UPDATE NO ACTION ON DELETE CASCADE,
-                FOREIGN KEY (matched_rule_id) REFERENCES expense_matching_rules(id) ON UPDATE NO ACTION ON DELETE NO ACTION
-            );
-            CREATE UNIQUE INDEX expense_transactions_transaction_id_unique ON expense_transactions (transaction_id);
-        `);
-    }
-
-    // Mark migration 0005 as applied if all expense tables exist
-    const allExpenseTablesExist = sqlite.prepare(
-        "SELECT COUNT(*) as count FROM sqlite_master WHERE type='table' AND name IN ('expense_categories', 'expense_matching_rules', 'expense_transactions')"
-    ).get();
-    if (allExpenseTablesExist.count === 3) {
-        markMigrationAsApplied("0005_elite_gideon");
-    }
 }
 
 try {
-    // First, handle push-created databases
-    initializeMigrationsForPushDatabase();
+    const journalEntries = loadJournalMigrations();
 
-    // Apply any missing schema changes for push databases
-    applyMissingSchemaChanges();
+    // Clean up any stray empty landlords table on a fresh DB
+    const txExists = sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='transactions'")
+        .get();
+    if (!txExists) {
+        const strayLandlords = sqlite
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='landlords'")
+            .get();
+        if (strayLandlords) {
+            const rowCount = sqlite.prepare("SELECT COUNT(*) as count FROM landlords").get();
+            if (rowCount.count === 0) {
+                sqlite.exec("DROP TABLE landlords");
+            }
+        }
+    }
 
-    // Now run migrations normally
-    migrate(db, { migrationsFolder: "./drizzle" });
+    repairLegacyMigrationRows(journalEntries);
+    initializeMigrationsForPushDatabase(journalEntries);
+
+    migrate(db, { migrationsFolder });
+    ensureIndexes();
     console.log("Migrations complete!");
 } catch (error) {
-    // Legacy push-created databases can hit benign overlaps where a migration
-    // re-creates something that already exists. Only those are safe to skip —
-    // any other migration failure must stop the boot (set -e in start.sh)
-    // rather than serve the app against a half-migrated schema.
-    const message = error.cause?.message || error.message || "";
-    const isBenignOverlap =
-        error.cause?.code === "SQLITE_ERROR" && /duplicate column name|already exists/i.test(message);
-
-    if (isBenignOverlap) {
-        console.warn("Migration skipped a benign schema overlap:", message);
-        console.warn("The application will attempt to start anyway.");
-    } else {
-        console.error("Migration failed:", error.message);
-        throw error;
-    }
+    console.error("Migration failed:", error.message);
+    throw error;
 } finally {
     sqlite.close();
 }

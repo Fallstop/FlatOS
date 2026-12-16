@@ -213,7 +213,7 @@ function WeeklyStackedBarChart({ data }: { data: WeeklyExpenseDataAllCategories[
                         }}
                         labelStyle={{ color: "#f8fafc", fontWeight: 600, marginBottom: "0.5rem" }}
                         itemStyle={{ color: "#94a3b8", fontSize: "0.875rem" }}
-                        formatter={(value) => [`$${(value as number)?.toFixed(2) ?? "0.00"}`, ""]}
+                        formatter={(value, name) => [`$${Number(value ?? 0).toFixed(2)}`, String(name ?? "")]}
                         cursor={{ fill: "rgba(255,255,255,0.05)" }}
                     />
                     <Legend
@@ -392,7 +392,7 @@ function DailyStackedBarChart({ data }: { data: DailyExpenseDataAllCategories[] 
                         }}
                         labelStyle={{ color: "#f8fafc", fontWeight: 600, marginBottom: "0.5rem" }}
                         itemStyle={{ color: "#94a3b8", fontSize: "0.875rem" }}
-                        formatter={(value) => [`$${(value as number)?.toFixed(2) ?? "0.00"}`, ""]}
+                        formatter={(value, name) => [`$${Number(value ?? 0).toFixed(2)}`, String(name ?? "")]}
                         cursor={{ fill: "rgba(255,255,255,0.05)" }}
                     />
                     <Legend

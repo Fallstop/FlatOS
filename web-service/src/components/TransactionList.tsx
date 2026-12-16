@@ -164,7 +164,7 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
 
             if (selectedFlatmate !== "all") {
                 if (selectedFlatmate === "unmatched") {
-                    if (tx.matchedUserId) return false;
+                    if (tx.matchedUserId || tx.matchedLandlordId) return false;
                 } else {
                     if (tx.matchedUserId !== selectedFlatmate) return false;
                 }
@@ -223,6 +223,7 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
         getScrollElement: () => parentRef.current,
         estimateSize: (index) => {
             const item = listItems[index];
+            if (!item) return ROW_HEIGHT;
             return item.type === "week-header" || item.type === "analysis-boundary" ? 40 : ROW_HEIGHT;
         },
         overscan: 10,
@@ -240,7 +241,7 @@ export function TransactionList({ transactions, flatmates, landlords = [], analy
             `"${(tx.category || "").replace(/"/g, '""')}"`,
             tx.amount.toFixed(2),
             tx.amount > 0 ? "Credit" : "Debit",
-            `"${(tx.matchedUserName || "").replace(/"/g, '""')}"`,
+            `"${(tx.matchedUserName || tx.matchedLandlordName || "").replace(/"/g, '""')}"`,
             `"${(tx.matchType || "").replace(/"/g, '""')}"`,
         ]);
 

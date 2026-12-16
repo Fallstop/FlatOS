@@ -1,11 +1,17 @@
 "use client";
 
-import { useState, useRef } from "react";
+import { useState, useRef, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { Download, Upload, Loader2 } from "lucide-react";
 import type { ExpenseCategory, ExpenseMatchingRule } from "@/lib/db/schema";
 import { importExpenseDataAction } from "@/lib/expense-actions";
-import { format } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
+import { TIMEZONE } from "@/lib/constants";
+
+const subscribe = () => () => {};
+const getSnapshot = () => true;
+const getServerSnapshot = () => false;
 
 interface ExpenseExportImportProps {
     categories: ExpenseCategory[];
@@ -44,6 +50,7 @@ interface ExportData {
 
 export function ExpenseExportImport({ categories, rules }: ExpenseExportImportProps) {
     const router = useRouter();
+    const mounted = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
     const [isImporting, setIsImporting] = useState(false);
     const [importError, setImportError] = useState<string | null>(null);
     const [importSuccess, setImportSuccess] = useState<string | null>(null);
@@ -84,7 +91,7 @@ export function ExpenseExportImport({ categories, rules }: ExpenseExportImportPr
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `expense-rules-${format(new Date(), "yyyy-MM-dd")}.json`;
+        a.download = `expense-rules-${formatInTimeZone(new Date(), TIMEZONE, "yyyy-MM-dd")}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -115,6 +122,14 @@ export function ExpenseExportImport({ categories, rules }: ExpenseExportImportPr
                 throw new Error("Invalid export format: missing categories or rules array");
             }
 
+            if (
+                !window.confirm(
+                    `Import ${data.categories.length} categories and ${data.rules.length} rules? Existing rules will be replaced and omitted categories removed.`
+                )
+            ) {
+                return;
+            }
+
             const result = await importExpenseDataAction(JSON.stringify({
                 categories: data.categories,
                 rules: data.rules,
@@ -123,9 +138,10 @@ export function ExpenseExportImport({ categories, rules }: ExpenseExportImportPr
             if (result.error) {
                 setImportError(result.error);
             } else {
-                const msg = `Imported ${result.categoriesImported} categories and ${result.rulesImported} rules`;
+                const warn = result.errors?.length ? ` (${result.errors.length} skipped: ${result.errors.join("; ")})` : "";
+                const msg = `Imported ${result.categoriesImported} categories and ${result.rulesImported} rules${warn}`;
                 setImportSuccess(msg);
-                setTimeout(() => setImportSuccess(null), 5000);
+                setTimeout(() => setImportSuccess(null), 6000);
                 router.refresh();
             }
         } catch (err) {
@@ -172,8 +188,8 @@ export function ExpenseExportImport({ categories, rules }: ExpenseExportImportPr
                 className="hidden"
             />
 
-            {importError && (
-                <div className="fixed bottom-4 right-4 p-4 bg-rose-500/20 border border-rose-500/50 rounded-xl max-w-sm z-50">
+            {mounted && importError && createPortal(
+                <div className="fixed bottom-4 right-4 p-4 bg-rose-500/20 backdrop-blur-md border border-rose-500/50 rounded-xl max-w-sm z-50 shadow-xl">
                     <p className="text-sm text-rose-400">{importError}</p>
                     <button
                         onClick={() => setImportError(null)}
@@ -181,13 +197,15 @@ export function ExpenseExportImport({ categories, rules }: ExpenseExportImportPr
                     >
                         Dismiss
                     </button>
-                </div>
+                </div>,
+                document.body
             )}
 
-            {importSuccess && (
-                <div className="fixed bottom-4 right-4 p-4 bg-emerald-500/20 border border-emerald-500/50 rounded-xl max-w-sm z-50">
+            {mounted && importSuccess && createPortal(
+                <div className="fixed bottom-4 right-4 p-4 bg-emerald-500/20 backdrop-blur-md border border-emerald-500/50 rounded-xl max-w-sm z-50 shadow-xl">
                     <p className="text-sm text-emerald-400">{importSuccess}</p>
-                </div>
+                </div>,
+                document.body
             )}
         </>
     );

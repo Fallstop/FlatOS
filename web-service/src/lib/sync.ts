@@ -142,8 +142,6 @@ export function syncTransactions(options?: { fullHistory?: boolean }): Promise<S
 
 async function doSyncTransactions(fullHistory: boolean): Promise<SyncResult> {
     console.log("[Sync] Starting sync...", fullHistory ? "(full history)" : "");
-    const userToken = getUserToken();
-    const accountId = getAccountId();
 
     const result: SyncResult = {
         inserted: 0,
@@ -152,6 +150,8 @@ async function doSyncTransactions(fullHistory: boolean): Promise<SyncResult> {
     };
 
     try {
+        const userToken = getUserToken();
+        const accountId = getAccountId();
         // Get the last sync cursor if we have one
         const lastSyncState = await db
             .select()
@@ -273,7 +273,8 @@ async function doSyncTransactions(fullHistory: boolean): Promise<SyncResult> {
                             merged.description,
                             merged.rawData,
                             merged.date,
-                            merged.cardSuffix
+                            merged.cardSuffix,
+                            merged.otherAccount
                         );
                         await db
                             .update(transactions)
@@ -299,7 +300,8 @@ async function doSyncTransactions(fullHistory: boolean): Promise<SyncResult> {
                         mapped.description,
                         mapped.rawData,
                         mapped.date,
-                        mapped.cardSuffix
+                        mapped.cardSuffix,
+                        mapped.otherAccount
                     );
 
                     const [inserted] = await db
@@ -385,9 +387,9 @@ export async function triggerManualRefresh(): Promise<{ success: boolean; messag
         };
     }
 
-    const userToken = getUserToken();
-
     try {
+        const userToken = getUserToken();
+
         // Trigger a refresh for all accounts
         await akahu.accounts.refreshAll(userToken);
 

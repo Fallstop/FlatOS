@@ -4,6 +4,7 @@ import { TrendingUp, Clock } from "lucide-react";
 import type { CategoryBurnRate } from "@/lib/expense-calculations";
 import { formatDistanceToNow } from "date-fns";
 import { getColorClasses } from "@/lib/expense-ui";
+import { formatMoney } from "@/lib/utils";
 
 interface ExpenseBurnRatesProps {
     burnRates: CategoryBurnRate[];
@@ -30,7 +31,7 @@ export function ExpenseBurnRates({ burnRates }: ExpenseBurnRatesProps) {
                 {/* Total Monthly */}
                 <div className="mb-6 pb-4 border-b border-slate-700/50">
                     <p className="text-sm text-slate-400 mb-1">Total Monthly Estimate</p>
-                    <p className="text-3xl font-bold text-emerald-400">${totalMonthly.toFixed(2)}</p>
+                    <p className="text-3xl font-bold text-emerald-400">${formatMoney(totalMonthly)}</p>
                 </div>
 
                 {/* Per Category */}
@@ -43,26 +44,26 @@ export function ExpenseBurnRates({ burnRates }: ExpenseBurnRatesProps) {
                                 <div className="flex items-center justify-between mb-3">
                                     <div className="flex items-center gap-2">
                                         <div className={`w-3 h-3 rounded-full ${colors.bg} ${colors.text}`}
-                                             style={{ backgroundColor: `var(--${br.category.color}-400, currentColor)` }} />
+                                             style={{ backgroundColor: `var(--color-${br.category.color}-400, currentColor)` }} />
                                         <span className="font-medium">{br.category.name}</span>
                                     </div>
                                     <span className={`text-lg font-semibold ${colors.text}`}>
-                                        ${br.monthlyRate.toFixed(2)}/mo
+                                        ${formatMoney(br.monthlyRate)}/mo
                                     </span>
                                 </div>
 
                                 <div className="grid grid-cols-3 gap-2 text-sm">
                                     <div>
                                         <p className="text-xs text-slate-500">Daily</p>
-                                        <p className="text-slate-300">${br.dailyRate.toFixed(2)}</p>
+                                        <p className="text-slate-300">${formatMoney(br.dailyRate)}</p>
                                     </div>
                                     <div>
                                         <p className="text-xs text-slate-500">Weekly</p>
-                                        <p className="text-slate-300">${br.weeklyRate.toFixed(2)}</p>
+                                        <p className="text-slate-300">${formatMoney(br.weeklyRate)}</p>
                                     </div>
                                     <div>
                                         <p className="text-xs text-slate-500">Total</p>
-                                        <p className="text-slate-300">${br.totalSpent.toFixed(2)}</p>
+                                        <p className="text-slate-300">${formatMoney(br.totalSpent)}</p>
                                     </div>
                                 </div>
 
@@ -70,7 +71,7 @@ export function ExpenseBurnRates({ burnRates }: ExpenseBurnRatesProps) {
                                     <div className="flex items-center gap-2 mt-3 pt-3 border-t border-slate-700/30 text-xs text-slate-500">
                                         <Clock className="w-3 h-3" />
                                         <span>
-                                            Last: ${br.lastPaymentAmount?.toFixed(2)} - {formatDistanceToNow(br.lastPaymentDate, { addSuffix: true })}
+                                            Last: ${formatMoney(br.lastPaymentAmount ?? 0)} - {formatDistanceToNow(br.lastPaymentDate, { addSuffix: true })}
                                         </span>
                                     </div>
                                 )}

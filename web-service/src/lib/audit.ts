@@ -124,10 +124,15 @@ export async function getBalanceAudit(): Promise<BalanceAudit> {
     // Weeks with no bank activity at all. "Unpaid" in such a week is an
     // unverifiable claim — most likely the sync was down.
     const weeksWithData = new Set(rows.map((row) => getWeekStart(row.date).getTime()));
-    const zonedWeeks = eachWeekOfInterval(
-        { start: toZonedTime(windowStart, TIMEZONE), end: toZonedTime(now, TIMEZONE) },
-        { weekStartsOn: WEEK_STARTS_ON }
-    );
+    const zonedWindowStart = toZonedTime(windowStart, TIMEZONE);
+    const zonedNow = toZonedTime(now, TIMEZONE);
+    const zonedWeeks =
+        zonedWindowStart <= zonedNow
+            ? eachWeekOfInterval(
+                  { start: zonedWindowStart, end: zonedNow },
+                  { weekStartsOn: WEEK_STARTS_ON }
+              )
+            : [];
     const weeksWithNoData: Date[] = [];
     for (const zonedWeekStart of zonedWeeks) {
         const weekStart = fromZonedTime(zonedWeekStart, TIMEZONE);

@@ -59,11 +59,18 @@ export function pivotToWeeklyView(flatmates: FlatmateBalance[]): WeeklyViewRow[]
             row.totalPaid += week.amountPaid;
             row.totalBalance += week.balance;
 
-            // Merge allAccountTransactions, deduplicating by ID
+            // Merge allAccountTransactions, deduplicating by ID.
+            // Because calculations.ts computes isRentPayment/isThisUser relative
+            // to a single flatmate, normalize them for this flat-wide view so
+            // every flatmate's rent payment counts as rent, not only flatmates[0].
             const existingIds = new Set(row.allAccountTransactions.map((tx) => tx.id));
             for (const tx of week.allAccountTransactions) {
                 if (!existingIds.has(tx.id)) {
-                    row.allAccountTransactions.push(tx);
+                    row.allAccountTransactions.push({
+                        ...tx,
+                        isThisUser: false,
+                        isRentPayment: tx.matchType === "rent_payment",
+                    });
                     existingIds.add(tx.id);
                 }
             }

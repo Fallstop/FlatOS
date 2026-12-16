@@ -15,10 +15,17 @@ export default async function WeeklyPage() {
     const summary = await calculateAllBalances();
     const weeklyRows = pivotToWeeklyView(summary.flatmates);
 
-    // Get flatmate names for column headers
+    // Get flatmate names for column headers & all-time balances for accurate receipt previews
     const flatmateNames = summary.flatmates.map((f) => ({
         userId: f.userId,
         userName: f.userName,
+    }));
+    const allTimeBalances = summary.flatmates.map((f) => ({
+        userId: f.userId,
+        userName: f.userName,
+        totalDue: f.totalDue,
+        totalPaid: f.totalPaid,
+        balance: f.balance,
     }));
 
     if (summary.flatmates.length === 0) {
@@ -42,7 +49,11 @@ export default async function WeeklyPage() {
             />
 
             {/* Weekly Rows */}
-            <WeeklyViewClient rows={weeklyRows} flatmateNames={flatmateNames} />
+            <WeeklyViewClient
+                rows={weeklyRows}
+                flatmateNames={flatmateNames}
+                allTimeBalances={allTimeBalances}
+            />
         </div>
     );
 }

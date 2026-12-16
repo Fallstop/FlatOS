@@ -24,21 +24,26 @@ export function LandlordForm({ landlords }: LandlordFormProps) {
         setError(null);
         setSuccess(null);
 
-        const formData = new FormData(e.currentTarget);
-        const result = editingId
-            ? await updateLandlordAction(formData)
-            : await addLandlordAction(formData);
+        try {
+            const formData = new FormData(e.currentTarget);
+            const result = editingId
+                ? await updateLandlordAction(formData)
+                : await addLandlordAction(formData);
 
-        if (result.error) {
-            setError(result.error);
-        } else {
-            setSuccess(editingId ? "Landlord updated successfully" : "Landlord added successfully");
-            setEditingId(null);
-            setShowAddForm(false);
-            router.refresh();
-            setTimeout(() => setSuccess(null), 3000);
+            if (result.error) {
+                setError(result.error);
+            } else {
+                setSuccess(editingId ? "Landlord updated successfully" : "Landlord added successfully");
+                setEditingId(null);
+                setShowAddForm(false);
+                router.refresh();
+                setTimeout(() => setSuccess(null), 3000);
+            }
+        } catch {
+            setError("Network error while saving landlord");
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     };
 
     const handleDelete = async (id: string) => {
@@ -48,14 +53,19 @@ export function LandlordForm({ landlords }: LandlordFormProps) {
 
         setLoading(true);
         setError(null);
-        const result = await deleteLandlordAction(id);
+        try {
+            const result = await deleteLandlordAction(id);
 
-        if (result.error) {
-            setError(result.error);
-        } else {
-            router.refresh();
+            if (result.error) {
+                setError(result.error);
+            } else {
+                router.refresh();
+            }
+        } catch {
+            setError("Network error while deleting landlord");
+        } finally {
+            setLoading(false);
         }
-        setLoading(false);
     };
 
     const editingLandlord = editingId ? landlords.find(l => l.id === editingId) : null;
@@ -135,7 +145,7 @@ export function LandlordForm({ landlords }: LandlordFormProps) {
 
             {/* Add/Edit Form */}
             {(showAddForm || editingId) && (
-                <form onSubmit={handleSubmit} className="space-y-4 p-4 rounded-lg bg-slate-800/30 border border-slate-700/50">
+                <form key={editingId ?? "new"} onSubmit={handleSubmit} className="space-y-4 p-4 rounded-lg bg-slate-800/30 border border-slate-700/50">
                     <div className="flex items-center justify-between mb-2">
                         <h4 className="font-medium text-slate-300">
                             {editingId ? "Edit Landlord" : "Add New Landlord"}

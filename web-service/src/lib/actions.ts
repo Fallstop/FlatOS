@@ -35,6 +35,9 @@ export async function syncTransactionsAction() {
 
     const result = await syncTransactions();
     revalidatePath("/transactions");
+    revalidatePath("/balances");
+    revalidatePath("/weekly");
+    revalidatePath("/expenses");
     revalidatePath("/");
     return result;
 }
@@ -54,6 +57,9 @@ export async function triggerRefreshAction() {
         // Also sync after refresh
         const syncResult = await syncTransactions();
         revalidatePath("/transactions");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/expenses");
         revalidatePath("/");
         return { ...result, sync: syncResult };
     }
@@ -72,6 +78,9 @@ export async function backfillTransactionsAction() {
 
     const result = await syncTransactions({ fullHistory: true });
     revalidatePath("/transactions");
+    revalidatePath("/balances");
+    revalidatePath("/weekly");
+    revalidatePath("/expenses");
     revalidatePath("/");
     return result;
 }
@@ -102,6 +111,10 @@ export async function addFlatmateAction(formData: FormData) {
         return { error: "Invalid email address" };
     }
 
+    if (cardSuffix && !/^\d{4}$/.test(cardSuffix)) {
+        return { error: "Card suffix must be exactly 4 digits" };
+    }
+
     // Check if user already exists
     const existingUser = await db
         .select()
@@ -124,6 +137,10 @@ export async function addFlatmateAction(formData: FormData) {
         });
 
         revalidatePath("/users");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/schedule");
+        revalidatePath("/transactions");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -148,6 +165,10 @@ export async function updateFlatmateAction(formData: FormData) {
         return { error: "User ID is required" };
     }
 
+    if (cardSuffix && !/^\d{4}$/.test(cardSuffix)) {
+        return { error: "Card suffix must be exactly 4 digits" };
+    }
+
     // Check if user exists
     const existingUser = await db
         .select()
@@ -160,7 +181,7 @@ export async function updateFlatmateAction(formData: FormData) {
     }
 
     // Prevent modifying other admin users (editing your own account is allowed)
-    if (existingUser[0].role === "admin" && existingUser[0].email !== session.user.email) {
+    if (existingUser[0].role === "admin" && existingUser[0].id !== session.user.id) {
         return { error: "Cannot modify other admin users" };
     }
 
@@ -177,6 +198,10 @@ export async function updateFlatmateAction(formData: FormData) {
             .where(eq(users.id, id));
 
         revalidatePath("/users");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/schedule");
+        revalidatePath("/transactions");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -212,7 +237,7 @@ export async function deleteFlatmateAction(id: string) {
     }
 
     // Prevent deleting yourself
-    if (existingUser[0].email === session.user.email) {
+    if (existingUser[0].id === session.user.id) {
         return { error: "Cannot delete yourself" };
     }
 
@@ -233,6 +258,10 @@ export async function deleteFlatmateAction(id: string) {
         });
 
         revalidatePath("/users");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/schedule");
+        revalidatePath("/transactions");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -247,7 +276,7 @@ export async function deleteFlatmateAction(id: string) {
 
 export async function updateMySettingsAction(formData: FormData) {
     const session = await auth();
-    if (!session?.user?.email) {
+    if (!session?.user?.id) {
         return { error: "Unauthorized" };
     }
 
@@ -269,7 +298,7 @@ export async function updateMySettingsAction(formData: FormData) {
                 matchingName,
                 updatedAt: new Date(),
             })
-            .where(eq(users.email, session.user.email));
+            .where(eq(users.id, session.user.id));
 
         revalidatePath("/settings");
         revalidatePath("/users");
@@ -296,6 +325,9 @@ export async function rematchTransactionsAction() {
         const result = await rematchAllTransactions();
         
         revalidatePath("/transactions");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/users");
         revalidatePath("/");
         return { success: true, matched: result.matched, total: result.total };
     } catch (error) {
@@ -317,9 +349,15 @@ export async function updateTransactionMatchAction(
         return { error: "Unauthorized" };
     }
 
-    // Validate matchType against the allowed values (client input is untrusted)
+    // Validate matchType and pairing with matchedUserId
     if (matchType !== null && !MATCH_TYPES.includes(matchType)) {
         return { error: "Invalid match type" };
+    }
+    if (matchedUserId === null && matchType !== null) {
+        return { error: "Cannot set match type without a matched flatmate" };
+    }
+    if (matchedUserId !== null && matchType === null) {
+        return { error: "Match type is required when matching a flatmate" };
     }
 
     // Admins can rewrite any match; regular flatmates can only claim a
@@ -342,12 +380,24 @@ export async function updateTransactionMatchAction(
             return { error: "Transaction not found" };
         }
 
+        if (!isAdmin && existing[0].matchedLandlordId !== null) {
+            return { error: "This is a landlord payment — ask an admin to change it" };
+        }
+
         if (
             !isAdmin &&
             existing[0].matchedUserId !== null &&
             existing[0].matchedUserId !== session.user.id
         ) {
             return { error: "This transaction is matched to someone else — ask an admin to change it" };
+        }
+
+        // Validate transaction sign vs match type
+        if ((matchType === "rent_payment" || matchType === "grocery_reimbursement") && existing[0].amount <= 0) {
+            return { error: "Only incoming deposits can be marked as rent or reimbursement" };
+        }
+        if (matchType === "expense" && existing[0].amount >= 0) {
+            return { error: "Only outgoing transactions can be marked as expenses" };
         }
 
         // Verify the target user exists
@@ -362,13 +412,15 @@ export async function updateTransactionMatchAction(
             }
         }
 
-        // Update the transaction with manual override. An explicit UNMATCH is
-        // also a manual decision — leaving manualMatch=false would let the
-        // next sync/rematch silently reinstate the rejected auto-match.
+        // Update the transaction with manual override (and clear any stale
+        // landlord match so a transaction is never dual-matched). An explicit
+        // UNMATCH is also a manual decision — leaving manualMatch=false would
+        // let the next sync/rematch silently reinstate the rejected auto-match.
         await db
             .update(transactions)
             .set({
                 matchedUserId,
+                matchedLandlordId: null,
                 matchType,
                 matchConfidence: matchedUserId ? 1.0 : null,
                 manualMatch: true,
@@ -376,6 +428,8 @@ export async function updateTransactionMatchAction(
             .where(eq(transactions.id, transactionId));
 
         revalidatePath("/transactions");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -405,7 +459,7 @@ export async function addScheduleAction(formData: FormData) {
     }
 
     const weeklyAmount = parseFloat(weeklyAmountStr);
-    if (isNaN(weeklyAmount) || weeklyAmount < 0) {
+    if (!Number.isFinite(weeklyAmount) || weeklyAmount < 0) {
         return { error: "Invalid weekly amount" };
     }
 
@@ -441,6 +495,9 @@ export async function addScheduleAction(formData: FormData) {
         });
 
         revalidatePath("/schedule");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/users");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -466,7 +523,7 @@ export async function updateScheduleAction(formData: FormData) {
     }
 
     const weeklyAmount = parseFloat(weeklyAmountStr);
-    if (isNaN(weeklyAmount) || weeklyAmount < 0) {
+    if (!Number.isFinite(weeklyAmount) || weeklyAmount < 0) {
         return { error: "Invalid weekly amount" };
     }
 
@@ -499,6 +556,9 @@ export async function updateScheduleAction(formData: FormData) {
             .where(eq(paymentSchedules.id, id));
 
         revalidatePath("/schedule");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/users");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -521,6 +581,9 @@ export async function deleteScheduleAction(id: string) {
         await db.delete(paymentSchedules).where(eq(paymentSchedules.id, id));
 
         revalidatePath("/schedule");
+        revalidatePath("/balances");
+        revalidatePath("/weekly");
+        revalidatePath("/users");
         revalidatePath("/");
         return { success: true };
     } catch (error) {
@@ -612,9 +675,9 @@ export async function importSchedulesAction(schedulesJson: string) {
         return { error: "Expected an array of schedules" };
     }
 
-    // Get all users for email lookup
+    // Get all users for case-insensitive email lookup
     const allUsers = await db.select().from(users);
-    const emailToUserId = new Map(allUsers.map((u) => [u.email, u.id]));
+    const emailToUserId = new Map(allUsers.map((u) => [u.email.trim().toLowerCase(), u.id]));
 
     // Validate and transform everything BEFORE touching the database, so a bad
     // import file can never wipe the existing schedules.
@@ -638,9 +701,15 @@ export async function importSchedulesAction(schedulesJson: string) {
     };
 
     for (const schedule of schedules) {
-        const userId = emailToUserId.get(schedule.flatmateEmail);
+        const normalizedEmail = (schedule.flatmateEmail ?? "").trim().toLowerCase();
+        const userId = emailToUserId.get(normalizedEmail);
         if (!userId) {
             errors.push(`User not found: ${schedule.flatmateEmail}`);
+            continue;
+        }
+
+        if (typeof schedule.weeklyAmount !== "number" || !Number.isFinite(schedule.weeklyAmount) || schedule.weeklyAmount < 0) {
+            errors.push(`Invalid weekly amount for ${schedule.flatmateEmail}: ${schedule.weeklyAmount}`);
             continue;
         }
 
@@ -659,6 +728,10 @@ export async function importSchedulesAction(schedulesJson: string) {
                 continue;
             }
             endDate = snapToWeekday(endDate, "friday");
+            if (endDate < startDate) {
+                errors.push(`End date before start date for ${schedule.flatmateEmail}`);
+                continue;
+            }
         }
 
         rows.push({
@@ -672,6 +745,9 @@ export async function importSchedulesAction(schedulesJson: string) {
 
     if (rows.length === 0) {
         return { error: errors.length > 0 ? errors.join("; ") : "No schedules to import" };
+    }
+    if (errors.length > 0) {
+        return { error: `Import aborted to prevent partial wipe (${errors.length} error(s)): ${errors.join("; ")}` };
     }
 
     try {
@@ -688,9 +764,12 @@ export async function importSchedulesAction(schedulesJson: string) {
     }
 
     revalidatePath("/schedule");
+    revalidatePath("/balances");
+    revalidatePath("/weekly");
+    revalidatePath("/users");
     revalidatePath("/");
 
-    return { success: true, imported: rows.length, errors: errors.length > 0 ? errors : undefined };
+    return { success: true, imported: rows.length };
 }
 
 // ============================================
@@ -728,6 +807,7 @@ export async function setAnalysisStartDateAction(formData: FormData) {
 
         revalidatePath("/settings");
         revalidatePath("/balances");
+        revalidatePath("/weekly");
         revalidatePath("/");
         return { success: true, cleared: true };
     }
@@ -738,6 +818,9 @@ export async function setAnalysisStartDateAction(formData: FormData) {
     const date = parseSubmittedDate(dateStr);
     if (isNaN(date.getTime())) {
         return { error: "Invalid date format" };
+    }
+    if (date > new Date()) {
+        return { error: "Analysis start date cannot be in the future" };
     }
 
     // Upsert the setting
@@ -761,6 +844,7 @@ export async function setAnalysisStartDateAction(formData: FormData) {
 
     revalidatePath("/settings");
     revalidatePath("/balances");
+    revalidatePath("/weekly");
     revalidatePath("/");
     return { success: true };
 }
@@ -922,6 +1006,7 @@ async function sendToPrintServer(text: string): Promise<{ success?: boolean; sen
             Authorization: `Bearer ${cronSecret}`,
         },
         body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(10_000),
     });
 
     if (!response.ok) {
@@ -1048,18 +1133,18 @@ export async function deleteLandlordAction(id: string) {
     }
 
     try {
-        // Clear landlord references from transactions
-        await db
-            .update(transactions)
-            .set({
-                matchedLandlordId: null,
-                matchType: null,
-                matchConfidence: null,
-            })
-            .where(eq(transactions.matchedLandlordId, id));
-
-        // Delete the landlord
-        await db.delete(landlords).where(eq(landlords.id, id));
+        // Atomically unlink transactions and delete the landlord
+        db.transaction((tx) => {
+            tx.update(transactions)
+                .set({
+                    matchedLandlordId: null,
+                    matchType: null,
+                    matchConfidence: null,
+                })
+                .where(eq(transactions.matchedLandlordId, id))
+                .run();
+            tx.delete(landlords).where(eq(landlords.id, id)).run();
+        });
 
         revalidatePath("/settings");
         revalidatePath("/transactions");

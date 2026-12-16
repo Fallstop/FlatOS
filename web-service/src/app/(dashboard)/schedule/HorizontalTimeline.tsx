@@ -1,6 +1,8 @@
 "use client";
 
 import { format, startOfMonth, addMonths, addDays, differenceInDays, startOfDay, endOfMonth, max, min } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
+import { TIMEZONE } from "@/lib/constants";
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
 import { DndContext, DragOverlay, useDraggable, useDroppable, PointerSensor, useSensor, useSensors, type DragStartEvent, type DragEndEvent, type DragOverEvent } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
@@ -256,11 +258,10 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
         if (continueStart > endDate || continueStart < startDate) return null;
         
         // Check if there's an adjacent schedule starting right after this one ends
+        const continueDayStr = formatInTimeZone(continueStart, TIMEZONE, "yyyy-MM-dd");
         const hasAdjacentSchedule = userSchedules.some(other => {
             if (other.id === schedule.id) return false;
-            const otherStart = startOfDay(other.startDate);
-            const continueDay = startOfDay(continueStart);
-            return otherStart.getTime() === continueDay.getTime();
+            return formatInTimeZone(other.startDate, TIMEZONE, "yyyy-MM-dd") === continueDayStr;
         });
         
         if (hasAdjacentSchedule) return null;
@@ -268,7 +269,7 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
         const startOffset = differenceInDays(continueStart, startDate);
         return {
             left: startOffset * DAY_WIDTH,
-            continueDate: format(continueStart, "yyyy-MM-dd"),
+            continueDate: continueDayStr,
         };
     };
 
@@ -349,8 +350,8 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
                     flatmateEmail: flatmate?.email ?? "unknown",
                     flatmateName: flatmate?.name ?? null,
                     weeklyAmount: s.weeklyAmount,
-                    startDate: format(s.startDate, "yyyy-MM-dd"),
-                    endDate: s.endDate ? format(s.endDate, "yyyy-MM-dd") : null,
+                    startDate: formatInTimeZone(s.startDate, TIMEZONE, "yyyy-MM-dd"),
+                    endDate: s.endDate ? formatInTimeZone(s.endDate, TIMEZONE, "yyyy-MM-dd") : null,
                     notes: s.notes,
                 };
             }),
@@ -362,7 +363,7 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `payment-schedules-${format(new Date(), "yyyy-MM-dd")}.json`;
+        a.download = `payment-schedules-${formatInTimeZone(new Date(), TIMEZONE, "yyyy-MM-dd")}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -411,13 +412,15 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
                         </button>
                     </div>
                     <div className="flex items-center gap-2">
-                        <button
-                            onClick={handleExport}
-                            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 transition-colors text-sm"
-                        >
-                            <Download className="w-4 h-4" />
-                            Export
-                        </button>
+                        {!isAdmin && (
+                            <button
+                                onClick={handleExport}
+                                className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-600 transition-colors text-sm"
+                            >
+                                <Download className="w-4 h-4" />
+                                Export
+                            </button>
+                        )}
                         <span className="text-sm text-slate-400 hidden sm:inline">
                             Scroll horizontally to navigate{isAdmin ? " • Drag schedules to copy" : ""}
                         </span>
@@ -525,7 +528,7 @@ export function HorizontalTimeline({ flatmates, schedulesByUser, isAdmin, analys
                                                                     weeklyAmount: schedule.weeklyAmount,
                                                                 });
                                                             }}
-                                                            title={`Continue from ${format(addDays(schedule.endDate!, 1), "MMM d, yyyy")} at $${schedule.weeklyAmount}/week`}
+                                                            title={`Continue from ${formatInTimeZone(addDays(schedule.endDate!, 1), TIMEZONE, "MMM d, yyyy")} at $${schedule.weeklyAmount}/week`}
                                                         >
                                                             <Plus className="w-3 h-3 text-slate-500" />
                                                         </button>

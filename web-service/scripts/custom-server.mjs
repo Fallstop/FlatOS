@@ -1,11 +1,18 @@
-// Custom server wrapper that combines Next.js + WebSocket print server on a single port.
-// In production, start.sh runs this instead of server.js directly.
+// Custom dev server wrapper that combines Next.js + WebSocket print server on a single port.
 
-import { createServer } from "http";
-import { createHash } from "node:crypto";
-import { parse } from "url";
+import { createServer } from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 import next from "next";
 import { WebSocketServer, WebSocket } from "ws";
+
+const MAX_PRINT_BODY_BYTES = 64 * 1024; // 64 KB
+
+function safeEqual(a, b) {
+    if (typeof a !== "string" || typeof b !== "string" || !b) return false;
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
 
 function getPrinterToken() {
     const cronSecret = process.env.CRON_SECRET;
@@ -27,40 +34,62 @@ const printerClients = new Set();
 await app.prepare();
 
 const server = createServer((req, res) => {
-    const parsedUrl = parse(req.url, true);
+    let pathname = req.url || "/";
+    try {
+        pathname = new URL(pathname, `http://localhost:${port}`).pathname;
+    } catch {
+        // Fall through
+    }
 
     // Handle print server HTTP routes
-    if (parsedUrl.pathname === "/print/status" && req.method === "GET") {
+    if (pathname === "/print/status" && req.method === "GET") {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ clients: printerClients.size }));
         return;
     }
 
-    if (parsedUrl.pathname === "/print/send" && req.method === "POST") {
-        const authHeader = req.headers.authorization;
+    if (pathname === "/print/send" && req.method === "POST") {
+        const authHeader = req.headers.authorization || "";
         const cronSecret = process.env.CRON_SECRET;
-        if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+        if (!cronSecret || !safeEqual(authHeader, `Bearer ${cronSecret}`)) {
             res.writeHead(401, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: "Unauthorized" }));
             return;
         }
 
         let body = "";
-        req.on("data", (chunk) => { body += chunk; });
+        let bytes = 0;
+        let tooLarge = false;
+        req.on("data", (chunk) => {
+            bytes += chunk.length;
+            if (bytes > MAX_PRINT_BODY_BYTES) {
+                tooLarge = true;
+                res.writeHead(413, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ error: "Payload too large" }));
+                req.destroy();
+                return;
+            }
+            body += chunk;
+        });
         req.on("end", () => {
+            if (tooLarge) return;
             try {
                 const { text } = JSON.parse(body);
-                if (!text) {
+                if (typeof text !== "string" || text.length === 0) {
                     res.writeHead(400, { "Content-Type": "application/json" });
-                    res.end(JSON.stringify({ error: "Missing 'text' field" }));
+                    res.end(JSON.stringify({ error: "Missing 'text' string field" }));
                     return;
                 }
 
                 let sent = 0;
                 for (const client of printerClients) {
                     if (client.readyState === WebSocket.OPEN) {
-                        client.send(text);
-                        sent++;
+                        try {
+                            client.send(text);
+                            sent++;
+                        } catch (sendErr) {
+                            console.error("[print-server] Send failed:", sendErr.message);
+                        }
                     }
                 }
 
@@ -76,7 +105,7 @@ const server = createServer((req, res) => {
     }
 
     // Everything else goes to Next.js
-    handle(req, res, parsedUrl);
+    handle(req, res);
 });
 
 // Let Next.js set up its HMR WebSocket handler on the server first
@@ -91,12 +120,19 @@ const listeners = server.listeners("upgrade");
 server.removeAllListeners("upgrade");
 
 server.on("upgrade", (req, socket, head) => {
-    const { pathname, searchParams } = new URL(req.url, `http://localhost:${port}`);
+    let urlObj;
+    try {
+        urlObj = new URL(req.url || "/", `http://localhost:${port}`);
+    } catch {
+        socket.write("HTTP/1.1 400 Bad Request\r\n\r\n");
+        socket.destroy();
+        return;
+    }
 
-    if (pathname === "/print/ws") {
-        const token = searchParams.get("token");
+    if (urlObj.pathname === "/print/ws") {
+        const token = urlObj.searchParams.get("token") || "";
         const printerToken = getPrinterToken();
-        if (!printerToken || token !== printerToken) {
+        if (!printerToken || !safeEqual(token, printerToken)) {
             socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
             socket.destroy();
             return;
@@ -146,6 +182,15 @@ const pingInterval = setInterval(() => {
 }, 30_000);
 
 wss.on("close", () => clearInterval(pingInterval));
+
+const shutdown = () => {
+    clearInterval(pingInterval);
+    wss.close();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5_000).unref();
+};
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
 
 server.listen(port, hostname, () => {
     console.log(`[server] Ready on http://${hostname}:${port} (Next.js + Print WebSocket)`);

@@ -69,14 +69,14 @@ export function WeekTransactionsModal({
                             <span className="text-slate-500"> / </span>
                             <span className="text-slate-400">{formatCurrency(week.amountDue)}</span>
                         </p>
-                        <p className={`text-sm ${week.balance >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
-                            {week.balance >= 0 ? "+" : ""}{formatCurrency(week.balance)}
+                        <p className={`text-sm ${Math.round(week.balance * 100) >= 0 ? "text-emerald-400" : "text-rose-400"}`}>
+                            {Math.round(week.balance * 100) > 0 ? "+" : ""}{formatCurrency(week.balance)}
                         </p>
                     </div>
                 </div>
 
                 {/* Transactions */}
-                <div className="p-5 max-h-80 overflow-y-auto">
+                <div className="p-5 max-h-80 overflow-y-auto overflow-x-auto">
                     <p className="text-xs text-slate-500 uppercase tracking-wide mb-3">
                         {week.allAccountTransactions.length} Transaction{week.allAccountTransactions.length !== 1 ? "s" : ""} to account
                         {week.allAccountTransactions.some(tx => tx.isRentPayment) && (

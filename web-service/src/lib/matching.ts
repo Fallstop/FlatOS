@@ -90,14 +90,18 @@ function parseRawData(rawData: string): ParsedTransactionData {
     }
 }
 
-function buildSearchFields(description: string, parsed: ParsedTransactionData): string {
+function buildSearchFields(
+    description: string,
+    parsed: ParsedTransactionData,
+    otherAccount?: string | null
+): string {
     const meta = parsed.meta ?? {};
     return [
         description,
         meta.particulars ?? parsed.particulars,
         meta.code ?? parsed.code,
         meta.reference ?? parsed.reference,
-        meta.other_account ?? parsed.other_account,
+        otherAccount ?? meta.other_account ?? parsed.other_account,
     ]
         .filter(Boolean)
         .join(" ")
@@ -141,7 +145,8 @@ export function matchTransaction(
     description: string,
     rawData: string,
     date: Date,
-    cardSuffix?: string | null
+    cardSuffix?: string | null,
+    otherAccount?: string | null
 ): MatchResult | null {
     const parsed = parseRawData(rawData);
 
@@ -162,7 +167,7 @@ export function matchTransaction(
         }
     }
 
-    const searchFields = buildSearchFields(description, parsed);
+    const searchFields = buildSearchFields(description, parsed, otherAccount);
 
     // For incoming payments (positive amounts), match by bank account or name
     if (amount > 0) {
@@ -224,7 +229,8 @@ export function matchLandlordTransaction(
     amount: number,
     description: string,
     rawData: string,
-    cardSuffix?: string | null
+    cardSuffix?: string | null,
+    otherAccountArg?: string | null
 ): LandlordMatchResult | null {
     // Only match outgoing payments (amount < 0)
     if (amount >= 0) {
@@ -242,10 +248,10 @@ export function matchLandlordTransaction(
 
     const parsed = parseRawData(rawData);
     const meta = parsed.meta ?? {};
-    const searchFields = buildSearchFields(description, parsed);
+    const searchFields = buildSearchFields(description, parsed, otherAccountArg);
 
     // Get other_account field specifically for bank account matching
-    const otherAccount = (meta.other_account ?? parsed.other_account ?? "").toLowerCase();
+    const otherAccount = (otherAccountArg ?? meta.other_account ?? parsed.other_account ?? "").toLowerCase();
 
     // Try to match by bank account pattern first (higher confidence)
     for (const landlord of ctx.landlords) {
@@ -331,14 +337,15 @@ export function matchEither(
     description: string,
     rawData: string,
     date: Date,
-    cardSuffix?: string | null
+    cardSuffix?: string | null,
+    otherAccount?: string | null
 ): { userMatch: MatchResult | null; landlordMatch: LandlordMatchResult | null } {
-    const landlordMatch = matchLandlordTransaction(ctx, amount, description, rawData, cardSuffix);
+    const landlordMatch = matchLandlordTransaction(ctx, amount, description, rawData, cardSuffix, otherAccount);
     if (landlordMatch) {
         return { userMatch: null, landlordMatch };
     }
     return {
-        userMatch: matchTransaction(ctx, amount, description, rawData, date, cardSuffix),
+        userMatch: matchTransaction(ctx, amount, description, rawData, date, cardSuffix, otherAccount),
         landlordMatch: null,
     };
 }
@@ -370,7 +377,8 @@ export async function rematchAllTransactions(): Promise<{ matched: number; total
             tx.description,
             tx.rawData,
             tx.date,
-            tx.cardSuffix
+            tx.cardSuffix,
+            tx.otherAccount
         );
 
         if (userMatch || landlordMatch) {

@@ -85,10 +85,14 @@ export function AutopaymentHelper({
         );
     }
 
-    const copyToClipboard = (text: string, stepNumber: number) => {
-        navigator.clipboard.writeText(text);
-        setCopiedStep(stepNumber);
-        setTimeout(() => setCopiedStep(null), 2000);
+    const copyToClipboard = async (text: string, stepNumber: number) => {
+        try {
+            await navigator.clipboard.writeText(text);
+            setCopiedStep(stepNumber);
+            setTimeout(() => setCopiedStep(null), 2000);
+        } catch {
+            // Clipboard unavailable (e.g. non-HTTPS context)
+        }
     };
 
     // Calculate the autopayment steps accounting for all schedule changes.
@@ -208,7 +212,8 @@ export function AutopaymentHelper({
                 lastStep.endDate = segment.end;
                 lastStep.weeksCount = differenceInWeeks(segment.end, lastStep.startDate) + 1;
             } else {
-                const isOngoing = !futureSchedules.some((s) => s.endDate !== null);
+                const lastSchedule = futureSchedules[futureSchedules.length - 1];
+                const isOngoing = lastSchedule ? lastSchedule.endDate === null : scheduleEndDate === null;
                 const isLastSegment = segments.indexOf(segment) === segments.length - 1;
 
                 let description = "";
@@ -242,9 +247,10 @@ export function AutopaymentHelper({
     };
 
     const steps = calculateAutopaymentSteps();
-    const isOnTrack = Math.abs(totalBalance) <= currentWeeklyRate * 0.5;
-    const isAhead = totalBalance >= 0.01;
-    const isBehind = totalBalance <= -0.01;
+    const balanceCents = Math.round(totalBalance * 100);
+    const isBehind = balanceCents < 0;
+    const isAhead = balanceCents > 0;
+    const isOnTrack = !isBehind && Math.abs(totalBalance) <= currentWeeklyRate * 0.5;
 
     // Step dates are already flat-timezone wall-clock dates
     const formatThursday = (date: Date) => format(date, "EEE d MMM yyyy");
@@ -292,7 +298,7 @@ export function AutopaymentHelper({
                                 isOnTrack ? "text-emerald-400" : isAhead ? "text-cyan-400" : "text-amber-400"
                             }`}>
                                 Balance: <span className="font-mono font-bold">
-                                    {totalBalance >= 0 ? "+" : "-"}${formatMoney(totalBalance)}
+                                    {balanceCents === 0 ? "" : balanceCents > 0 ? "+" : "-"}${formatMoney(totalBalance)}
                                 </span>
                             </p>
                             <p className="text-slate-400 text-sm mt-1">
@@ -314,6 +320,7 @@ export function AutopaymentHelper({
                                 </span>
                                 <button
                                     onClick={() => setSpreadCatchup(!spreadCatchup)}
+                                    aria-label={isBehind ? "Toggle spread catchup over 8 weeks" : "Toggle gradual credit usage"}
                                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                                         spreadCatchup 
                                             ? (isBehind ? "bg-amber-500" : "bg-cyan-500")

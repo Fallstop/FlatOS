@@ -2,7 +2,7 @@ import { db } from "./db";
 import { expenseCategories, expenseTransactions, transactions } from "./db/schema";
 import { eq, desc } from "drizzle-orm";
 import type { ExpenseCategory, Transaction, ExpenseTransaction } from "./db/schema";
-import { startOfWeek, startOfMonth, endOfMonth, subDays, differenceInDays, subMonths, eachDayOfInterval, eachWeekOfInterval, format } from "date-fns";
+import { startOfWeek, startOfMonth, endOfMonth, differenceInDays, subMonths, eachDayOfInterval, eachWeekOfInterval, format } from "date-fns";
 import { toZonedTime, fromZonedTime } from "date-fns-tz";
 import { WEEK_STARTS_ON, TIMEZONE } from "./constants";
 
@@ -24,16 +24,6 @@ export interface ExpenseCategorySummary {
     transactionCount: number;
     averageAmount: number;
     trend?: number; // Percentage change from previous period
-}
-
-export interface PowerBurnRate {
-    dailyRate: number;
-    weeklyRate: number;
-    monthlyRate: number;
-    totalSpent: number;
-    daysCovered: number;
-    lastPaymentDate: Date | null;
-    lastPaymentAmount: number | null;
 }
 
 export interface CategoryBurnRate {
@@ -92,25 +82,29 @@ export async function getExpenseSummary(
             });
         }
 
-        const totalAmount = filteredTxs.reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+        const totalAmount = filteredTxs.reduce((sum, tx) => sum - tx.amount, 0);
         const transactionCount = filteredTxs.length;
         const averageAmount = transactionCount > 0 ? totalAmount / transactionCount : 0;
 
-        // Calculate trend (compare to previous period)
+        // Calculate trend (compare to non-overlapping previous period of equal elapsed duration)
         let trend: number | undefined;
         if (startDate && endDate) {
-            const periodLength = differenceInDays(endDate, startDate);
-            const prevStartDate = subDays(startDate, periodLength);
-            const prevEndDate = subDays(endDate, periodLength);
+            const now = new Date();
+            const effectiveEnd = endDate > now ? now : endDate;
+            const spanMs = effectiveEnd.getTime() - startDate.getTime();
+            if (spanMs > 0) {
+                const prevEndDate = new Date(startDate.getTime() - 1);
+                const prevStartDate = new Date(prevEndDate.getTime() - spanMs);
 
-            const prevTxs = expenseTxs.filter(tx => {
-                return tx.date >= prevStartDate && tx.date <= prevEndDate;
-            });
+                const prevTxs = expenseTxs.filter(tx => {
+                    return tx.date >= prevStartDate && tx.date <= prevEndDate;
+                });
 
-            const prevTotal = prevTxs.reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+                const prevTotal = prevTxs.reduce((sum, tx) => sum - tx.amount, 0);
 
-            if (prevTotal > 0) {
-                trend = ((totalAmount - prevTotal) / prevTotal) * 100;
+                if (prevTotal > 0) {
+                    trend = ((totalAmount - prevTotal) / prevTotal) * 100;
+                }
             }
         }
 
@@ -166,7 +160,7 @@ export async function calculateAllCategoryBurnRates(): Promise<CategoryBurnRate[
             continue;
         }
 
-        const totalSpent = categoryTxs.reduce((sum, tx) => sum + Math.abs(tx.amount), 0);
+        const totalSpent = categoryTxs.reduce((sum, tx) => sum - tx.amount, 0);
         const oldestTx = categoryTxs[categoryTxs.length - 1];
         const newestTx = categoryTxs[0];
         // Coverage runs from the first transaction through TODAY. Dividing by
@@ -180,11 +174,11 @@ export async function calculateAllCategoryBurnRates(): Promise<CategoryBurnRate[
             category,
             dailyRate,
             weeklyRate: dailyRate * 7,
-            monthlyRate: dailyRate * 30,
+            monthlyRate: dailyRate * (365.25 / 12),
             totalSpent,
             daysCovered,
             lastPaymentDate: newestTx.date,
-            lastPaymentAmount: Math.abs(newestTx.amount),
+            lastPaymentAmount: -newestTx.amount,
         });
     }
 
@@ -343,18 +337,23 @@ export async function getWeeklyExpenseData(
     filteredTxs.forEach(tx => {
         const weekKey = zonedWeekKey(tx.date);
         const current = weeklyMap.get(weekKey) || 0;
-        weeklyMap.set(weekKey, current + Math.abs(tx.amount));
+        weeklyMap.set(weekKey, current - tx.amount);
     });
+
+    const zonedStart = toZoned(start);
+    const zonedEnd = toZoned(end);
+    if (zonedStart > zonedEnd) return [];
 
     // Fill in all weeks in the range
     const weeks = eachWeekOfInterval(
-        { start: toZoned(start), end: toZoned(end) },
+        { start: zonedStart, end: zonedEnd },
         { weekStartsOn: WEEK_STARTS_ON }
     );
+    const multiYear = differenceInDays(zonedEnd, zonedStart) > 365;
 
     return weeks.map((weekStart) => ({
-        week: format(weekStart, "d MMM"),
-        weekStart,
+        week: format(weekStart, multiYear ? "d MMM yy" : "d MMM"),
+        weekStart: fromZonedTime(weekStart, TIMEZONE),
         amount: weeklyMap.get(format(weekStart, "yyyy-MM-dd")) || 0,
     }));
 }
@@ -456,14 +455,19 @@ export async function getWeeklyExpenseDataAllCategories(
 
         const categoryMap = weeklyMap.get(weekKey)!;
         const current = categoryMap.get(tx.categoryId) || 0;
-        categoryMap.set(tx.categoryId, current + Math.abs(tx.amount));
+        categoryMap.set(tx.categoryId, current - tx.amount);
     });
+
+    const zonedStart = toZoned(start);
+    const zonedEnd = toZoned(end);
+    if (zonedStart > zonedEnd) return [];
 
     // Fill in all weeks in the range
     const weeks = eachWeekOfInterval(
-        { start: toZoned(start), end: toZoned(end) },
+        { start: zonedStart, end: zonedEnd },
         { weekStartsOn: WEEK_STARTS_ON }
     );
+    const multiYear = differenceInDays(zonedEnd, zonedStart) > 365;
 
     return weeks.map((weekStart) => {
         const categoryAmounts = weeklyMap.get(format(weekStart, "yyyy-MM-dd")) || new Map<string, number>();
@@ -476,8 +480,8 @@ export async function getWeeklyExpenseDataAllCategories(
         }));
 
         return {
-            week: format(weekStart, "d MMM"),
-            weekStart,
+            week: format(weekStart, multiYear ? "d MMM yy" : "d MMM"),
+            weekStart: fromZonedTime(weekStart, TIMEZONE),
             categories: categoryData,
             total: categoryData.reduce((sum, c) => sum + c.amount, 0),
         };
@@ -532,15 +536,19 @@ export async function getDailyExpenseData(
     filteredTxs.forEach(tx => {
         const dayKey = zonedDayKey(tx.date);
         const current = dailyMap.get(dayKey) || 0;
-        dailyMap.set(dayKey, current + Math.abs(tx.amount));
+        dailyMap.set(dayKey, current - tx.amount);
     });
 
+    const zonedStart = toZoned(start);
+    const zonedEnd = toZoned(end);
+    if (zonedStart > zonedEnd) return [];
+
     // Fill in all days in the range
-    const days = eachDayOfInterval({ start: toZoned(start), end: toZoned(end) });
+    const days = eachDayOfInterval({ start: zonedStart, end: zonedEnd });
 
     return days.map((dayDate) => ({
         day: format(dayDate, "d MMM"),
-        dayDate,
+        dayDate: fromZonedTime(dayDate, TIMEZONE),
         amount: dailyMap.get(format(dayDate, "yyyy-MM-dd")) || 0,
     }));
 }
@@ -587,11 +595,15 @@ export async function getDailyExpenseDataAllCategories(
 
         const categoryMap = dailyMap.get(dayKey)!;
         const current = categoryMap.get(tx.categoryId) || 0;
-        categoryMap.set(tx.categoryId, current + Math.abs(tx.amount));
+        categoryMap.set(tx.categoryId, current - tx.amount);
     });
 
+    const zonedStart = toZoned(start);
+    const zonedEnd = toZoned(end);
+    if (zonedStart > zonedEnd) return [];
+
     // Fill in all days in the range
-    const days = eachDayOfInterval({ start: toZoned(start), end: toZoned(end) });
+    const days = eachDayOfInterval({ start: zonedStart, end: zonedEnd });
 
     return days.map((dayDate) => {
         const categoryAmounts = dailyMap.get(format(dayDate, "yyyy-MM-dd")) || new Map<string, number>();
@@ -605,7 +617,7 @@ export async function getDailyExpenseDataAllCategories(
 
         return {
             day: format(dayDate, "d MMM"),
-            dayDate,
+            dayDate: fromZonedTime(dayDate, TIMEZONE),
             categories: categoryData,
             total: categoryData.reduce((sum, c) => sum + c.amount, 0),
         };

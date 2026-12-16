@@ -40,10 +40,16 @@ function formatStatusText(status: string, paid: number, due: number): string {
 }
 
 function formatBalanceAmount(amount: number): string {
-    if (amount >= 0) {
-        return `$${amount.toFixed(2)}`;
+    const cents = Math.round(amount * 100);
+    if (cents >= 0) {
+        return `$${(cents / 100).toFixed(2)}`;
     }
-    return `-$${Math.abs(amount).toFixed(2)}`;
+    return `-$${(Math.abs(cents) / 100).toFixed(2)}`;
+}
+
+function sanitizeReceiptName(raw: string | null, maxLen = 36): string {
+    const clean = (raw || "Unknown").replace(/[\r\n\t\x00-\x1f\x7f]/g, " ").trim() || "Unknown";
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
 }
 
 function formatReceiptBody(
@@ -89,7 +95,7 @@ function formatReceiptBody(
     let totalPaid = 0;
 
     for (const entry of entries) {
-        const name = entry.userName || "Unknown";
+        const name = sanitizeReceiptName(entry.userName);
         const allTime = entry.userId ? balanceByUserId.get(entry.userId) : undefined;
         const hasWeekActivity = entry.amountDue > 0 || entry.amountPaid > 0;
         const hasAllTimeActivity = allTime && (allTime.totalDue > 0 || allTime.totalPaid > 0);

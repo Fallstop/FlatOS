@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { users, paymentSchedules, systemState } from "@/lib/db/schema";
 import { asc, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
+import Link from "next/link";
 import { Calendar } from "lucide-react";
 import { HorizontalTimeline } from "./HorizontalTimeline";
 import { AddScheduleDialog } from "./AddScheduleDialog";
@@ -101,12 +102,12 @@ export default async function SchedulePage() {
                         }
                     </p>
                     {isAdmin && (
-                        <a
+                        <Link
                             href="/users"
                             className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-lg transition-colors"
                         >
                             Go to Flatmates
-                        </a>
+                        </Link>
                     )}
                 </div>
             ) : (

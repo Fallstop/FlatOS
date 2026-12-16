@@ -5,6 +5,7 @@ import { desc, eq, and, sql } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { UserPlus, Building2, DollarSign } from "lucide-react";
 import { getActiveSchedule } from "@/lib/schedule-utils";
+import { formatMoney } from "@/lib/utils";
 import { AddFlatmateDialog } from "./AddFlatmateDialog";
 import { FlatmateCard } from "./FlatmateCard";
 import { RematchButton } from "./RematchButton";
@@ -111,7 +112,7 @@ export default async function UsersPage() {
                         </div>
                         <div>
                             <p className="text-2xl font-bold">
-                                ${weeklyTotal.toFixed(0)}
+                                ${formatMoney(weeklyTotal)}
                             </p>
                             <p className="text-sm text-slate-400">Weekly Total</p>
                         </div>

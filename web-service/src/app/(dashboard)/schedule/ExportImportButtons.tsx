@@ -4,7 +4,8 @@ import { useState, useRef } from "react";
 import { Download, Upload } from "lucide-react";
 import { PaymentSchedule } from "@/lib/db/schema";
 import { importSchedulesAction } from "@/lib/actions";
-import { format } from "date-fns";
+import { formatInTimeZone } from "date-fns-tz";
+import { TIMEZONE } from "@/lib/constants";
 
 interface ExportImportButtonsProps {
     schedules: PaymentSchedule[];
@@ -44,8 +45,8 @@ export function ExportImportButtons({ schedules, flatmates }: ExportImportButton
                     flatmateEmail: flatmate?.email ?? "unknown",
                     flatmateName: flatmate?.name ?? null,
                     weeklyAmount: s.weeklyAmount,
-                    startDate: format(s.startDate, "yyyy-MM-dd"),
-                    endDate: s.endDate ? format(s.endDate, "yyyy-MM-dd") : null,
+                    startDate: formatInTimeZone(s.startDate, TIMEZONE, "yyyy-MM-dd"),
+                    endDate: s.endDate ? formatInTimeZone(s.endDate, TIMEZONE, "yyyy-MM-dd") : null,
                     notes: s.notes,
                 };
             }),
@@ -57,7 +58,7 @@ export function ExportImportButtons({ schedules, flatmates }: ExportImportButton
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `payment-schedules-${format(new Date(), "yyyy-MM-dd")}.json`;
+        a.download = `payment-schedules-${formatInTimeZone(new Date(), TIMEZONE, "yyyy-MM-dd")}.json`;
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
@@ -86,6 +87,14 @@ export function ExportImportButtons({ schedules, flatmates }: ExportImportButton
 
             if (!Array.isArray(data.schedules)) {
                 throw new Error("Invalid export format: missing schedules array");
+            }
+
+            if (
+                !window.confirm(
+                    `Replace ALL existing payment schedules with ${data.schedules.length} schedule(s) from this file?`
+                )
+            ) {
+                return;
             }
 
             const result = await importSchedulesAction(JSON.stringify(data.schedules));
@@ -137,7 +146,7 @@ export function ExportImportButtons({ schedules, flatmates }: ExportImportButton
             />
 
             {importError && (
-                <div className="fixed bottom-4 right-4 p-4 bg-rose-500/20 border border-rose-500/50 rounded-lg max-w-sm">
+                <div className="fixed bottom-4 right-4 z-50 p-4 bg-rose-500/20 backdrop-blur-md border border-rose-500/50 rounded-lg max-w-sm shadow-xl">
                     <p className="text-sm text-rose-400">{importError}</p>
                     <button
                         onClick={() => setImportError(null)}
@@ -149,7 +158,7 @@ export function ExportImportButtons({ schedules, flatmates }: ExportImportButton
             )}
 
             {importSuccess && (
-                <div className="fixed bottom-4 right-4 p-4 bg-emerald-500/20 border border-emerald-500/50 rounded-lg max-w-sm">
+                <div className="fixed bottom-4 right-4 z-50 p-4 bg-emerald-500/20 backdrop-blur-md border border-emerald-500/50 rounded-lg max-w-sm shadow-xl">
                     <p className="text-sm text-emerald-400">{importSuccess}</p>
                 </div>
             )}

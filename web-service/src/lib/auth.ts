@@ -2,7 +2,7 @@ import NextAuth from "next-auth";
 import Google from "next-auth/providers/google";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { db } from "@/lib/db";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { users } from "@/lib/db/schema";
 
 // Check if a user is whitelisted (exists in our users table)
@@ -15,11 +15,11 @@ async function isWhitelisted(email: string): Promise<boolean> {
         return true;
     }
 
-    // Check if user exists in database
+    // Check if user exists in database (case-insensitive)
     const existingUsers = await db
         .select()
         .from(users)
-        .where(eq(users.email, normalized))
+        .where(sql`lower(${users.email}) = ${normalized}`)
         .limit(1);
 
     return existingUsers.length > 0;
@@ -60,7 +60,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 const existingUser = await db
                     .select()
                     .from(users)
-                    .where(eq(users.email, normalizedEmail))
+                    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
                     .limit(1);
 
                 if (existingUser.length > 0 && existingUser[0].emailVerified === null) {
@@ -83,7 +83,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
                 const dbUsers = await db
                     .select()
                     .from(users)
-                    .where(eq(users.email, normalizedEmail))
+                    .where(sql`lower(${users.email}) = ${normalizedEmail}`)
                     .limit(1);
 
                 if (dbUsers.length > 0) {
@@ -101,12 +101,21 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     },
     events: {
         async createUser({ user }) {
+            if (!user.email) return;
+            const normalizedEmail = user.email.trim().toLowerCase();
             const adminEmail = process.env.ADMIN_USER?.trim().toLowerCase();
-            if (user.email && adminEmail && user.email.trim().toLowerCase() === adminEmail) {
+            const isAdmin = Boolean(adminEmail && normalizedEmail === adminEmail);
+
+            // Normalize stored email casing (and promote ADMIN_USER) so future
+            // lookups never fail on mixed-case OAuth emails.
+            if (isAdmin || user.email !== normalizedEmail) {
                 await db
                     .update(users)
-                    .set({ role: "admin" })
-                    .where(eq(users.email, user.email));
+                    .set({
+                        email: normalizedEmail,
+                        ...(isAdmin ? { role: "admin" as const } : {}),
+                    })
+                    .where(eq(users.id, user.id!));
             }
         },
     },

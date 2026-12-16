@@ -1,22 +1,39 @@
 // Simple cron scheduler that runs alongside the Next.js server
 // Triggers transaction sync every 90 minutes
-// Prints weekly receipt after the first sync on Friday after 8pm
+// Prints weekly receipt after the first successful sync on Friday after 8pm
 
 const SYNC_INTERVAL_MS = 90 * 60 * 1000; // 90 minutes
+const REQUEST_TIMEOUT_MS = 120 * 1000; // 2 minutes
 const CRON_SECRET = process.env.CRON_SECRET;
 const TIMEZONE = process.env.TIMEZONE || "Pacific/Auckland";
 const BASE_URL = `http://localhost:${process.env.PORT || "3000"}`;
 
 // Track whether we've already printed this week (resets each Friday)
 let lastPrintedWeek = null;
+let syncRunning = false;
 
 function getLocalDate() {
     return new Date(new Date().toLocaleString("en-US", { timeZone: TIMEZONE }));
 }
 
 function getWeekKey(date) {
-    // Use ISO week-ish key: year + week-of-year based on the Friday date
     return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+async function waitForServerReady(maxWaitMs = 120_000) {
+    const deadline = Date.now() + maxWaitMs;
+    while (Date.now() < deadline) {
+        try {
+            const res = await fetch(`${BASE_URL}/api/health`, {
+                signal: AbortSignal.timeout(5_000),
+            });
+            if (res.ok) return true;
+        } catch {
+            // Server still booting
+        }
+        await new Promise((r) => setTimeout(r, 2_000));
+    }
+    return false;
 }
 
 async function tryWeeklyPrint() {
@@ -38,9 +55,11 @@ async function tryWeeklyPrint() {
 
     try {
         const response = await fetch(`${BASE_URL}/api/cron/print-weekly`, {
+            method: "POST",
             headers: {
                 Authorization: `Bearer ${CRON_SECRET}`,
             },
+            signal: AbortSignal.timeout(30_000),
         });
 
         if (response.ok) {
@@ -60,43 +79,57 @@ async function runSync() {
         console.error("[cron] CRON_SECRET not set, skipping sync");
         return;
     }
+    if (syncRunning) {
+        console.warn("[cron] Previous sync still in progress, skipping tick");
+        return;
+    }
 
+    syncRunning = true;
+    let syncSucceeded = false;
     const timestamp = new Date().toISOString();
     console.log(`[cron] ${timestamp} - Running transaction sync...`);
 
     try {
         const response = await fetch(`${BASE_URL}/api/cron/sync`, {
+            method: "POST",
             headers: {
                 Authorization: `Bearer ${CRON_SECRET}`,
             },
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
 
         if (response.ok) {
             const result = await response.json();
             console.log(`[cron] ${timestamp} - Sync complete:`, JSON.stringify(result));
+            syncSucceeded = true;
         } else {
-            console.error(`[cron] ${timestamp} - Sync failed with status ${response.status}`);
+            const text = await response.text().catch(() => "");
+            console.error(`[cron] ${timestamp} - Sync failed with status ${response.status}: ${text}`);
         }
     } catch (error) {
         console.error(`[cron] ${timestamp} - Sync error:`, error.message);
+    } finally {
+        syncRunning = false;
     }
 
-    // After sync, check if we should print the weekly receipt
-    await tryWeeklyPrint();
+    // Only print weekly receipt when bank data just synced cleanly
+    if (syncSucceeded) {
+        await tryWeeklyPrint();
+    }
 }
 
-// Wait for the server to start before first sync
-console.log("[cron] Scheduler started, waiting 30s for server to be ready...");
-setTimeout(() => {
+console.log("[cron] Scheduler started, waiting for server health check...");
+waitForServerReady().then((ready) => {
+    if (!ready) {
+        console.warn("[cron] Health check timed out after 120s — starting schedule anyway");
+    }
     console.log("[cron] Running initial sync...");
     runSync();
 
-    // Then run every 90 minutes
     console.log(`[cron] Scheduling sync every ${SYNC_INTERVAL_MS / 60000} minutes`);
     setInterval(runSync, SYNC_INTERVAL_MS);
-}, 30000);
+});
 
-// Keep the process running
 process.on("SIGTERM", () => {
     console.log("[cron] Received SIGTERM, shutting down...");
     process.exit(0);
